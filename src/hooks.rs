@@ -17,16 +17,20 @@ pub enum Action {
     Arrive,
     /// The user sent a prompt: work begins.
     Prompt(String),
-    /// A tool is about to run or has run.
+    /// A tool is about to run or has run; `id` names the call when the
+    /// agent does.
     Tool {
         name: String,
         summary: String,
         after: bool,
+        id: Option<String>,
     },
-    /// The agent asks the user to approve something: the tool, when known,
-    /// and what to show.
+    /// The agent asks the user to approve something: the tool and the
+    /// summary of its input (or the call's id) when known, and what to show.
     NeedsYou {
         tool: Option<String>,
+        call: String,
+        id: Option<String>,
         text: String,
     },
     /// The turn finished; the reply, when known.
@@ -117,24 +121,30 @@ pub fn interpret(agent: AgentKind, computer: &str, payload: &Value) -> Option<Ev
         "PreToolUse" | "PostToolUse" | "PostToolUseFailure" => {
             let name = tool();
             let summary = tool_summary(&name, payload.get("tool_input"));
-            Action::Tool { name, summary, after: !name_is(payload, "PreToolUse") }
+            Action::Tool { name, summary, after: !name_is(payload, "PreToolUse"), id: text(payload, "tool_use_id") }
         }
         "PermissionRequest" => {
             let name = tool();
             let input = payload.get("tool_input");
             let why = input.and_then(|i| i.get("description")).and_then(Value::as_str).map(first_line);
             let what = tool_summary(&name, input);
+            let id = text(payload, "tool_use_id");
             let text = match why.filter(|w| !w.is_empty()) {
                 Some(why) if !what.is_empty() => format!("{why}\n{what}"),
                 Some(why) => why,
                 None if !what.is_empty() => format!("{name}: {what}"),
                 None => name.clone(),
             };
-            Action::NeedsYou { tool: (!name.is_empty()).then_some(name), text }
+            Action::NeedsYou { tool: (!name.is_empty()).then_some(name), call: what, id, text }
         }
         "Notification" => match payload.get("notification_type").and_then(Value::as_str) {
             Some("permission_prompt" | "elicitation_dialog" | "elicitation_url_dialog" | "agent_needs_input") => {
-                Action::NeedsYou { tool: None, text: text(payload, "message").unwrap_or_default() }
+                Action::NeedsYou {
+                    tool: None,
+                    call: String::new(),
+                    id: None,
+                    text: text(payload, "message").unwrap_or_default(),
+                }
             }
             _ => return None,
         },
@@ -223,21 +233,26 @@ mod tests {
         tool["tool_input"] = json!({"command":"cargo test --locked\necho done"});
         assert_eq!(
             read(AgentKind::Codex, tool),
-            Some(Action::Tool { name: "Bash".into(), summary: "cargo test --locked".into(), after: false })
+            Some(Action::Tool { name: "Bash".into(), summary: "cargo test --locked".into(), after: false, id: None })
         );
         let mut patch = base("PostToolUse");
         patch["tool_name"] = json!("apply_patch");
         patch["tool_input"] = json!({"command":"*** Begin Patch\n*** Update File: src/main.rs\n@@"});
         assert_eq!(
             read(AgentKind::Codex, patch),
-            Some(Action::Tool { name: "apply_patch".into(), summary: "src/main.rs".into(), after: true })
+            Some(Action::Tool { name: "apply_patch".into(), summary: "src/main.rs".into(), after: true, id: None })
         );
         let mut ask = base("PermissionRequest");
         ask["tool_name"] = json!("Bash");
         ask["tool_input"] = json!({"command":"git push","description":"Push the branch"});
         assert_eq!(
             read(AgentKind::Codex, ask),
-            Some(Action::NeedsYou { tool: Some("Bash".into()), text: "Push the branch\ngit push".into() })
+            Some(Action::NeedsYou {
+                tool: Some("Bash".into()),
+                call: "git push".into(),
+                id: None,
+                text: "Push the branch\ngit push".into()
+            })
         );
         let mut stop = base("Stop");
         stop["last_assistant_message"] = json!("All tests pass.");
@@ -263,7 +278,12 @@ mod tests {
         note["message"] = json!("Claude needs your permission to use Bash");
         assert_eq!(
             read(AgentKind::Claude, note.clone()),
-            Some(Action::NeedsYou { tool: None, text: "Claude needs your permission to use Bash".into() })
+            Some(Action::NeedsYou {
+                tool: None,
+                call: String::new(),
+                id: None,
+                text: "Claude needs your permission to use Bash".into()
+            })
         );
         note["notification_type"] = json!("idle_prompt");
         assert_eq!(read(AgentKind::Claude, note), None);
@@ -275,7 +295,7 @@ mod tests {
         edit["tool_input"] = json!({"file_path":"/w/src/lib.rs","old_string":"a"});
         assert_eq!(
             read(AgentKind::Claude, edit),
-            Some(Action::Tool { name: "Edit".into(), summary: "/w/src/lib.rs".into(), after: false })
+            Some(Action::Tool { name: "Edit".into(), summary: "/w/src/lib.rs".into(), after: false, id: None })
         );
         assert_eq!(interpret(AgentKind::Claude, "c1", &base("Stop")).unwrap().turn.as_deref(), Some("p"));
     }

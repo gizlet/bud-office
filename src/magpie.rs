@@ -122,7 +122,7 @@ fn poll(body: &str, sessions: &mut HashMap<String, Session>) -> Vec<Event> {
         }
         let latest = session.latest.clone();
         let finished = match &latest.done {
-            Some((turn, _)) => latest.started.as_deref().is_none_or(|s| s == turn) && *turn != session.done_turn,
+            Some((turn, _, _)) => latest.started.as_deref().is_none_or(|s| s == turn) && *turn != session.done_turn,
             None => false,
         };
         let resumed = session.rollout.is_some()
@@ -148,7 +148,7 @@ fn poll(body: &str, sessions: &mut HashMap<String, Session>) -> Vec<Event> {
             if *call != session.tool {
                 session.tool = call.clone();
                 events.push(event(
-                    Action::Tool { name: name.clone(), summary: summary.clone(), after: false },
+                    Action::Tool { name: name.clone(), summary: summary.clone(), after: false, id: Some(call.clone()) },
                     None,
                     &session.turn,
                 ));
@@ -156,10 +156,14 @@ fn poll(body: &str, sessions: &mut HashMap<String, Session>) -> Vec<Event> {
         }
         let quiet = session.last_active.is_none_or(|t| now.duration_since(t) > QUIET);
         if finished || (session.rollout.is_none() && quiet) {
-            let reply = latest.done.as_ref().and_then(|(_, reply)| reply.clone());
-            session.done_turn = latest.done.map(|(turn, _)| turn).unwrap_or_else(|| session.turn.clone());
+            let action = match &latest.done {
+                Some((_, _, true)) => Action::Interrupted,
+                Some((_, reply, false)) => Action::Done(reply.clone()),
+                None => Action::Done(None),
+            };
+            session.done_turn = latest.done.map(|(turn, _, _)| turn).unwrap_or_else(|| session.turn.clone());
             session.working = false;
-            events.push(event(Action::Done(reply), None, &session.turn));
+            events.push(event(action, None, &session.turn));
         }
     }
     sessions.retain(|_, s| s.working || s.last_active.is_some_and(|t| now.duration_since(t) < FORGET));
@@ -170,8 +174,9 @@ fn poll(body: &str, sessions: &mut HashMap<String, Session>) -> Vec<Event> {
 struct Latest {
     /// The turn last started.
     started: Option<String>,
-    /// The turn last finished and its reply.
-    done: Option<(String, Option<String>)>,
+    /// The turn last finished: its id, its reply and whether it was
+    /// cancelled.
+    done: Option<(String, Option<String>, bool)>,
     prompt: Option<String>,
     /// The last tool call: its id, name and summary.
     tool: Option<(String, String, String)>,
@@ -198,7 +203,7 @@ fn latest(tail: &str) -> Latest {
             "task_complete" | "turn_aborted" => {
                 if let Some(turn) = turn().or_else(|| out.started.clone()) {
                     let reply = payload.get("last_agent_message").and_then(Value::as_str).map(clip);
-                    out.done = Some((turn, reply));
+                    out.done = Some((turn, reply, kind == "turn_aborted"));
                 }
             }
             "user_message" => {
@@ -324,7 +329,9 @@ mod tests {
         assert_eq!(latest.started.as_deref(), Some("t1"));
         assert_eq!(latest.prompt.as_deref(), Some("fix the build"));
         assert_eq!(latest.tool, Some(("c1".into(), "exec_command".into(), "cargo test".into())));
-        assert_eq!(latest.done, Some(("t1".into(), Some("Fixed.".into()))));
+        assert_eq!(latest.done, Some(("t1".into(), Some("Fixed.".into()), false)));
+        let cancelled = r#"{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t2"}}"#;
+        assert_eq!(super::latest(cancelled).done, Some(("t2".into(), None, true)));
     }
 
     #[test]

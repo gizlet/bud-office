@@ -36,6 +36,15 @@ impl State {
     }
 }
 
+/// A tool call waiting for approval: matched by its id once known, by its
+/// tool and input otherwise.
+#[derive(Clone, Debug)]
+struct Asked {
+    tool: String,
+    call: String,
+    id: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Agent {
     pub id: u64,
@@ -71,8 +80,10 @@ pub struct Agent {
     past_turns: Vec<String>,
     finished_turn: Option<String>,
     finished_at: f64,
-    asked_tool: Option<String>,
+    asked: Option<Asked>,
     asked_at: f64,
+    /// Tool calls started and not yet reported back: id, tool, input.
+    running: Vec<(Option<String>, String, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,8 +187,9 @@ impl Office {
                     past_turns: Vec::new(),
                     finished_turn: None,
                     finished_at: f64::NEG_INFINITY,
-                    asked_tool: None,
+                    asked: None,
                     asked_at: f64::NEG_INFINITY,
+                    running: Vec::new(),
                 };
                 cues.push(Cue::Arrived(agent.id));
                 self.agents.push(agent);
@@ -234,6 +246,8 @@ impl Office {
             agent.unread = false;
             agent.finished_turn = None;
             agent.started_turn = event.turn.clone();
+            agent.asked = None;
+            agent.running.clear();
             set(agent, State::Working);
             cues.push(Cue::Started(id));
         };
@@ -257,7 +271,7 @@ impl Office {
                     agent.prompt = Some(prompt);
                 }
             }
-            Action::Tool { name, summary, after } => {
+            Action::Tool { name, summary, after, id: call_id } => {
                 // A late tool event of a finished turn changes nothing.
                 let late = finished_this_turn || (event.turn.is_none() && now - agent.finished_at < 2.0);
                 // A tool that started before the turn failed may report
@@ -265,16 +279,35 @@ impl Office {
                 if late || (agent.state == State::Failed && after) {
                     return cues;
                 }
+                let is_call = |(i, n, s): &(Option<String>, String, String)| match (i, &call_id) {
+                    (Some(i), Some(id)) => i == id,
+                    _ => *n == name && *s == summary,
+                };
                 if !after {
                     agent.tools += 1;
+                    agent.running.push((call_id.clone(), name.clone(), summary.clone()));
+                    if agent.running.len() > 32 {
+                        agent.running.remove(0);
+                    }
+                } else if let Some(i) = agent.running.iter().position(is_call) {
+                    agent.running.remove(i);
                 }
                 agent.activity = Some(if summary.is_empty() { name.clone() } else { format!("{name} · {summary}") });
-                // The tool that asked for approval reports in just before or
-                // just after its request, and other tools running alongside
-                // may finish meanwhile; neither means the user answered.
-                let asked = agent.asked_tool.as_deref() == Some(name.as_str());
-                let same_request = agent.state == State::Waiting
-                    && ((!after && asked && now - agent.asked_at < 1.5) || (after && !asked));
+                // Calls start just before or just after an approval request,
+                // and other calls running alongside may finish meanwhile;
+                // only the asked call reporting back means the user answered.
+                let asked_call = agent.asked.as_mut().is_some_and(|asked| {
+                    let this = match (&asked.id, &call_id) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => asked.tool == name && asked.call == summary,
+                    };
+                    if this && asked.id.is_none() {
+                        asked.id = call_id.clone();
+                    }
+                    this
+                });
+                let same_request =
+                    agent.state == State::Waiting && if after { !asked_call } else { now - agent.asked_at < 1.5 };
                 if !same_request {
                     if agent.state != State::Working {
                         agent.waiting = None;
@@ -285,13 +318,21 @@ impl Office {
                     }
                 }
             }
-            Action::NeedsYou { tool, text } => {
+            Action::NeedsYou { tool, call, id: call_id, text } => {
                 if finished_this_turn {
                     return cues;
                 }
-                if tool.is_some() {
-                    agent.asked_tool = tool;
-                    agent.asked_at = now;
+                agent.asked_at = now;
+                if let Some(tool) = tool {
+                    let id = call_id.or_else(|| {
+                        agent
+                            .running
+                            .iter()
+                            .rev()
+                            .find(|(_, n, s)| *n == tool && *s == call)
+                            .and_then(|(i, _, _)| i.clone())
+                    });
+                    agent.asked = Some(Asked { tool, call, id });
                 }
                 agent.waiting = Some(text);
                 agent.unread = true;
@@ -413,11 +454,15 @@ mod tests {
     }
 
     fn ask(tool: &str, text: &str) -> Action {
-        Action::NeedsYou { tool: Some(tool.into()), text: text.into() }
+        Action::NeedsYou { tool: Some(tool.into()), call: "x".into(), id: None, text: text.into() }
+    }
+
+    fn call(name: &str, input: &str, after: bool, id: &str) -> Action {
+        Action::Tool { name: name.into(), summary: input.into(), after, id: Some(id.into()) }
     }
 
     fn tool(name: &str, after: bool) -> Action {
-        Action::Tool { name: name.into(), summary: "x".into(), after }
+        Action::Tool { name: name.into(), summary: "x".into(), after, id: None }
     }
 
     #[test]
@@ -473,7 +518,12 @@ mod tests {
     fn an_approval_with_a_description_still_matches_its_tool() {
         let mut office = Office::default();
         office.apply(event("s", Some("t"), Action::Prompt(String::new())), "Mac", 0.0);
-        let asked = Action::NeedsYou { tool: Some("Bash".into()), text: "Push the branch\ngit push".into() };
+        let asked = Action::NeedsYou {
+            tool: Some("Bash".into()),
+            call: "x".into(),
+            id: None,
+            text: "Push the branch\ngit push".into(),
+        };
         office.apply(event("s", Some("t"), asked), "Mac", 1.0);
         office.apply(event("s", Some("t"), tool("Bash", false)), "Mac", 1.2);
         assert_eq!(office.agents[0].state, State::Waiting);
@@ -517,6 +567,21 @@ mod tests {
         office.apply(event("s", Some("t"), tool("Read", true)), "Mac", 3.0);
         assert_eq!(office.agents[0].state, State::Waiting);
         office.apply(event("s", Some("t"), tool("Bash", true)), "Mac", 9.0);
+        assert_eq!(office.agents[0].state, State::Working);
+    }
+
+    #[test]
+    fn a_parallel_call_of_the_same_tool_keeps_the_approval() {
+        let mut office = Office::default();
+        office.apply(event("s", Some("t"), Action::Prompt(String::new())), "Mac", 0.0);
+        office.apply(event("s", Some("t"), call("Bash", "cargo test", false, "a")), "Mac", 0.5);
+        office.apply(event("s", Some("t"), call("Bash", "git push", false, "b")), "Mac", 0.6);
+        let asked =
+            Action::NeedsYou { tool: Some("Bash".into()), call: "git push".into(), id: None, text: "git push".into() };
+        office.apply(event("s", Some("t"), asked), "Mac", 0.7);
+        office.apply(event("s", Some("t"), call("Bash", "cargo test", true, "a")), "Mac", 5.0);
+        assert_eq!(office.agents[0].state, State::Waiting);
+        office.apply(event("s", Some("t"), call("Bash", "git push", true, "b")), "Mac", 9.0);
         assert_eq!(office.agents[0].state, State::Working);
     }
 

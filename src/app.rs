@@ -1579,8 +1579,12 @@ impl App {
             turn: Some(turn.into()),
             action,
         };
-        let tool =
-            |name: &str, summary: &str| Action::Tool { name: name.into(), summary: summary.into(), after: false };
+        let tool = |name: &str, summary: &str| Action::Tool {
+            name: name.into(),
+            summary: summary.into(),
+            after: false,
+            id: None,
+        };
         let script: Vec<(f64, Event, &str)> = vec![
             (0.2, ev("m", AgentKind::Codex, "s1", "/Users/me/gizlet/os", "t1", Action::Prompt("修复 CI 里失败的启动测试".into())), "MacBook"),
             (0.9, ev("m", AgentKind::Claude, "s2", "/Users/me/web/landing", "t1", Action::Prompt("Write the release notes for 0.1.0".into())), "MacBook"),
@@ -1591,7 +1595,7 @@ impl App {
             (5.0, ev("m", AgentKind::Codex, "s1", "/Users/me/gizlet/os", "t1", tool("Bash", "bazel test //targets/sd_image/...")), "MacBook"),
             (6.0, ev("w", AgentKind::Codex, "s3", "C:\\code\\shop-app", "t1", tool("apply_patch", "src/theme.css")), "Windows PC"),
             (7.5, ev("m", AgentKind::Codex, "s5", "/Users/me/gizlet/bud-office", "t1", Action::SubagentStart), "MacBook"),
-            (9.0, ev("w", AgentKind::Codex, "s3", "C:\\code\\shop-app", "t1", Action::NeedsYou { tool: Some("Bash".into()), text: "推送分支到远端\ngit push origin dark-mode".into() }), "Windows PC"),
+            (9.0, ev("w", AgentKind::Codex, "s3", "C:\\code\\shop-app", "t1", Action::NeedsYou { tool: Some("Bash".into()), call: "git push origin dark-mode".into(), id: None, text: "推送分支到远端\ngit push origin dark-mode".into() }), "Windows PC"),
             (10.0, ev("m", AgentKind::Claude, "s2", "/Users/me/web/landing", "t1", Action::Done(Some("Release notes are in CHANGELOG.md: install steps, the new office scenes and the music library.".into()))), "MacBook"),
             (11.0, ev("w", AgentKind::Claude, "s4", "C:\\code\\api", "t1", Action::Failed("API Error: Rate limit reached".into())), "Windows PC"),
             (12.0, ev("m", AgentKind::Codex, "s1", "/Users/me/gizlet/os", "t1", tool("Bash", "bazel test //targets/sd_image/gameconsole/r36s:boot_test")), "MacBook"),

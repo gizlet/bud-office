@@ -7,7 +7,9 @@
 agent=$1
 dir=$(cd "$(dirname "$0")" && pwd) || exit 0
 . "$dir/config" 2>/dev/null || exit 0
-tmp=$(mktemp "${TMPDIR:-/tmp}/bud-office.XXXXXX") || exit 0
+# A private folder (mode 700) for the event and its shortened copy.
+work=$(mktemp -d "${TMPDIR:-/tmp}/bud-office.XXXXXX") || exit 0
+tmp=$work/event
 cat >"$tmp"
 (
 	# A large event (a long reply or tool output) is shortened field by field,
@@ -22,8 +24,7 @@ function run(argv) {
     : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clip(x)]))
     : v;
   return JSON.stringify(clip(JSON.parse(text)));
-}' "$tmp" >"$tmp.small" && [ -s "$tmp.small" ] && mv -f "$tmp.small" "$tmp"
-		rm -f "$tmp.small"
+}' "$tmp" >"$work/small" && [ -s "$work/small" ] && mv -f "$work/small" "$tmp"
 	fi
 	for host in $BUD_HOSTS; do
 		if head -c "$limit" "$tmp" | curl -fsS -m 3 --connect-timeout 1 -o /dev/null -X POST \
@@ -32,6 +33,6 @@ function run(argv) {
 			break
 		fi
 	done
-	rm -f "$tmp"
+	rm -rf "$work"
 ) </dev/null >/dev/null 2>&1 &
 exit 0
