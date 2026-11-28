@@ -245,6 +245,7 @@ impl Office {
             agent.error = None;
             agent.unread = false;
             agent.finished_turn = None;
+            agent.finished_at = f64::NEG_INFINITY;
             agent.started_turn = event.turn.clone();
             agent.asked = None;
             agent.running.clear();
@@ -582,6 +583,17 @@ mod tests {
         office.apply(event("s", Some("t"), call("Bash", "cargo test", true, "a")), "Mac", 5.0);
         assert_eq!(office.agents[0].state, State::Waiting);
         office.apply(event("s", Some("t"), call("Bash", "git push", true, "b")), "Mac", 9.0);
+        assert_eq!(office.agents[0].state, State::Working);
+    }
+
+    #[test]
+    fn a_quick_new_turn_without_ids_takes_its_tool_events() {
+        let mut office = Office::default();
+        office.apply(event("s", None, Action::Prompt("one".into())), "Mac", 0.0);
+        office.apply(event("s", None, Action::Done(None)), "Mac", 1.0);
+        office.apply(event("s", None, Action::Prompt("two".into())), "Mac", 1.5);
+        office.apply(event("s", None, ask("Bash", "Bash: git push")), "Mac", 1.7);
+        office.apply(event("s", None, tool("Bash", true)), "Mac", 2.5);
         assert_eq!(office.agents[0].state, State::Working);
     }
 
