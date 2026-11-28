@@ -324,7 +324,9 @@ impl Office {
                 }
             }
             Action::NeedsYou { tool, call, id: call_id, text } => {
-                if finished_this_turn {
+                // A request that arrives just after its turn ended (told by
+                // its id, or by time when the agent does not name turns).
+                if finished_this_turn || (event.turn.is_none() && now - agent.finished_at < 2.0) {
                     return cues;
                 }
                 agent.asked_at = now;
@@ -611,6 +613,16 @@ mod tests {
         assert!(office.agents[0].leaving.is_some());
         office.apply(event("s", Some("t2"), Action::Prompt("again".into())), "Mac", 2.0);
         assert_eq!((office.agents[0].leaving, office.agents[0].state), (None, State::Working));
+    }
+
+    #[test]
+    fn a_late_approval_without_ids_keeps_the_turn_done() {
+        let mut office = Office::default();
+        office.apply(event("s", None, Action::Prompt(String::new())), "Mac", 0.0);
+        office.apply(event("s", None, Action::Done(None)), "Mac", 1.0);
+        let cues = office.apply(event("s", None, ask("Bash", "Bash: ls")), "Mac", 1.3);
+        assert!(cues.is_empty());
+        assert_eq!(office.agents[0].state, State::Done);
     }
 
     #[test]
