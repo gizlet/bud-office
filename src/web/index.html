@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bud Office</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f4efe6, #16191f);
+  --card: light-dark(#fffdf8, #1f242c);
+  --ink: light-dark(#2b2620, #ece6da);
+  --muted: light-dark(#6f665b, #a39b8f);
+  --line: light-dark(#e3dacb, #343b46);
+  --accent: light-dark(#c8553d, #f08a6c);
+  --accent-ink: #fff;
+  --ok: light-dark(#2f7d4f, #6fcf97);
+  --warn: light-dark(#b7791f, #f6c177);
+  --bad: light-dark(#b83b3b, #ff8a8a);
+  --code: light-dark(#2b2620, #0e1116);
+  --code-ink: #f4efe6;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 28px 18px 60px; }
+header { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+.logo { width: 44px; height: 44px; image-rendering: pixelated; border-radius: 10px; background: var(--accent); display: grid; place-items: center; color: var(--accent-ink); font: 700 22px/1 ui-monospace, monospace; }
+h1 { font-size: 22px; margin: 0; }
+h2 { font-size: 16px; margin: 0 0 12px; }
+.sub { color: var(--muted); font-size: 13px; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+input[type=text], select { width: 100%; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; }
+input.code { font: 600 26px/1 ui-monospace, monospace; letter-spacing: .3em; text-align: center; }
+button { font: inherit; border: 0; border-radius: 9px; padding: 9px 16px; cursor: pointer; background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); font-weight: 500; }
+button.danger { background: transparent; color: var(--bad); border: 1px solid var(--line); font-weight: 500; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.row > * { flex: 1 1 auto; }
+.choices { display: flex; gap: 8px; flex-wrap: wrap; }
+.choices label { display: flex; align-items: center; gap: 6px; margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); cursor: pointer; }
+pre { background: var(--code); color: var(--code-ink); padding: 12px 14px; border-radius: 10px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; margin: 8px 0; }
+.item { border-top: 1px solid var(--line); padding: 12px 0; }
+.item:first-of-type { border-top: 0; }
+.badge { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); margin-left: 6px; }
+.state-working { color: var(--accent); } .state-waiting { color: var(--warn); } .state-done { color: var(--ok); } .state-failed { color: var(--bad); } .state-idle, .state-unknown { color: var(--muted); }
+.error { color: var(--bad); font-size: 13px; min-height: 1.2em; }
+ol { padding-left: 20px; margin: 8px 0 0; } li { margin: 4px 0; }
+.hidden { display: none !important; }
+.range { display: flex; align-items: center; gap: 10px; } .range input { flex: 1; } .range span { width: 3em; text-align: right; color: var(--muted); }
+footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 28px; }
+footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="logo" aria-hidden="true">牛</div>
+    <div><h1 data-t="title"></h1><div class="sub" data-t="tagline"></div></div>
+  </header>
+
+  <section id="login" class="hidden">
+    <h2 data-t="loginTitle"></h2>
+    <p class="sub" data-t="loginHelp"></p>
+    <form id="loginForm" class="row">
+      <input id="code" class="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" aria-label="Pairing code">
+      <button type="submit" data-t="loginButton" style="flex:0 0 auto"></button>
+    </form>
+    <div id="loginError" class="error" role="alert"></div>
+  </section>
+
+  <div id="app" class="hidden">
+    <section>
+      <h2 data-t="agentsTitle"></h2>
+      <div id="agents"></div>
+    </section>
+
+    <section>
+      <h2 data-t="computersTitle"></h2>
+      <div id="computers"></div>
+    </section>
+
+    <section>
+      <h2 data-t="addTitle"></h2>
+      <form id="addForm">
+        <label for="name" data-t="nameLabel"></label>
+        <input id="name" type="text" maxlength="40">
+        <label data-t="platformLabel"></label>
+        <div class="choices">
+          <label><input type="radio" name="platform" value="macos" checked> macOS</label>
+          <label><input type="radio" name="platform" value="windows"> Windows</label>
+        </div>
+        <label data-t="agentsLabel"></label>
+        <div class="choices">
+          <label><input type="checkbox" name="agent" value="codex" checked> Codex</label>
+          <label><input type="checkbox" name="agent" value="claude" checked> Claude Code</label>
+        </div>
+        <div class="row" style="margin-top:14px"><button type="submit" data-t="addButton" style="flex:0 0 auto"></button></div>
+        <div id="addError" class="error" role="alert"></div>
+      </form>
+      <div id="added" class="hidden"></div>
+    </section>
+
+    <section>
+      <h2 data-t="settingsTitle"></h2>
+      <label for="scene" data-t="sceneLabel"></label>
+      <select id="scene"></select>
+      <label for="music" data-t="musicLabel"></label>
+      <select id="music"></select>
+      <label for="musicVolume" data-t="musicVolume"></label>
+      <div class="range"><input id="musicVolume" type="range" min="0" max="100" step="5"><span></span></div>
+      <label for="sfxVolume" data-t="sfxVolume"></label>
+      <div class="range"><input id="sfxVolume" type="range" min="0" max="100" step="5"><span></span></div>
+      <div class="choices" style="margin-top:12px"><label><input id="voice" type="checkbox"> <span data-t="voice"></span></label></div>
+      <label for="stale" data-t="staleLabel"></label>
+      <select id="stale"></select>
+      <div id="saved" class="sub" style="margin-top:8px" aria-live="polite"></div>
+    </section>
+  </div>
+
+  <footer>
+    <span data-t="credits"></span><br>
+    <a href="https://github.com/gizlet/bud-office">github.com/gizlet/bud-office</a>
+  </footer>
+</main>
+<script>
+"use strict";
+const zh = (navigator.language || "").toLowerCase().startsWith("zh");
+const T = {
+  title: ["Bud Office", "牛马办公室"],
+  tagline: ["See what your AI agents are doing, on your handheld.", "在掌机上看你的 AI Agent 都在忙什么。"],
+  loginTitle: ["Pair with the handheld", "连接掌机"],
+  loginHelp: ["Enter the 6-digit code shown on the handheld (Start → Connect computers).", "输入掌机上显示的 6 位配对码（Start → 连接电脑）。"],
+  loginButton: ["Continue", "继续"],
+  tooMany: ["Too many tries. Wait a minute, then enter the code on the handheld.", "尝试次数太多。请等一分钟，再输入掌机上显示的配对码。"],
+  wrongCode: ["That code is not right. Check the handheld; after 5 tries it shows a new one.", "配对码不对。请看掌机屏幕，输错 5 次会换一个新码。"],
+  agentsTitle: ["In the office now", "办公室现在"],
+  noAgents: ["Nobody is working yet. Start a Codex or Claude Code task on a paired computer.", "还没有人上班。在已连接的电脑上开始一个 Codex 或 Claude Code 任务吧。"],
+  computersTitle: ["Computers", "电脑"],
+  noComputers: ["No computers yet. Add one below.", "还没有电脑，在下面添加一台。"],
+  addTitle: ["Add a computer", "添加电脑"],
+  nameLabel: ["Name shown in the office", "在办公室里显示的名字"],
+  platformLabel: ["Where the agents run", "Agent 运行在"],
+  agentsLabel: ["Agents", "Agent"],
+  addButton: ["Make setup command", "生成安装命令"],
+  stepMac: ["Open Terminal on that Mac and run:", "在那台 Mac 上打开「终端」，运行："],
+  stepWin: ["Open PowerShell on that PC and run:", "在那台电脑上打开 PowerShell，运行："],
+  stepTrust: ["In Codex, trust the new hooks once: type /hooks in the CLI, or open Settings → Hooks in the app.", "在 Codex 里信任一次新的 Hook：CLI 输入 /hooks，或在应用里打开「设置 → Hooks」。"],
+  stepClaude: ["Claude Code: new sessions report to the office; restart sessions that are already open.", "Claude Code：新开的会话会上报，已打开的会话请重启。"],
+  stepDone: ["Start a task. A character takes a desk on the handheld.", "开始一个任务，掌机上就会有一个小人坐到工位上。"],
+  copy: ["Copy", "复制"],
+  copied: ["Copied", "已复制"],
+  setup: ["Setup command", "安装命令"],
+  remove: ["Remove", "移除"],
+  removeConfirm: ["Remove this computer? Run this on it first to take the hooks out:", "确定移除这台电脑？请先在它上面运行下面的命令，删掉 Hook："],
+  removeNow: ["Remove now", "确认移除"],
+  cancel: ["Cancel", "取消"],
+  never: ["not connected yet", "尚未连接"],
+  seen: ["last heard", "最后上报"],
+  settingsTitle: ["Office", "办公室设置"],
+  sceneLabel: ["Scene", "场景"],
+  musicLabel: ["Music", "背景音乐"],
+  musicVolume: ["Music volume", "音乐音量"],
+  sfxVolume: ["Sound effects", "音效音量"],
+  voice: ["Characters speak (\"I'm done!\")", "小人说话（「我好了！」）"],
+  staleLabel: ["Show \"status unknown\" after no news for", "多久没有消息就显示「状态未知」"],
+  minutes: ["minutes", "分钟"],
+  saved: ["Saved", "已保存"],
+  credits: ["Characters, furniture and rooms: pixel art made for Bud Office (CC0). Fonts: Lato (OFL), Droid Sans Fallback (Apache 2.0). Music: CC0.", "人物、家具和房间：为牛马办公室绘制的像素画（CC0）。字体：Lato（OFL）、Droid Sans Fallback（Apache 2.0）。音乐：CC0。"],
+  idle: ["idle", "空闲"], working: ["working", "工作中"], waiting: ["needs you", "等你处理"], done: ["done", "完成"], failed: ["failed", "失败"], unknown: ["status unknown", "状态未知"],
+};
+const t = (key) => (T[key] || [key, key])[zh ? 1 : 0];
+document.documentElement.lang = zh ? "zh-CN" : "en";
+document.title = t("title");
+document.querySelectorAll("[data-t]").forEach((node) => { node.textContent = t(node.dataset.t); });
+
+function el(tag, props, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, value);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+async function api(method, path, body) {
+  const response = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? { "X-Bud-Office": "1" } : { "X-Bud-Office": "1", "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) { const error = new Error(data.error || response.statusText); error.status = response.status; throw error; }
+  return data;
+}
+
+function copyBlock(text) {
+  const button = el("button", { class: "ghost", type: "button", onclick: async () => {
+    try { await navigator.clipboard.writeText(text); }
+    catch { const range = document.createRange(); range.selectNodeContents(pre); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range); document.execCommand("copy"); }
+    button.textContent = t("copied"); setTimeout(() => { button.textContent = t("copy"); }, 1500);
+  } }, t("copy"));
+  const pre = el("pre", {}, text);
+  return el("div", {}, pre, el("div", { class: "row" }, el("span"), el("span", { style: "flex:0 0 auto" }, button)));
+}
+
+function ago(seconds) {
+  if (seconds < 60) return zh ? "刚刚" : "just now";
+  const m = Math.round(seconds / 60);
+  if (m < 60) return zh ? `${m} 分钟前` : `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 48) return zh ? `${h} 小时前` : `${h} h ago`;
+  return zh ? `${Math.round(h / 24)} 天前` : `${Math.round(h / 24)} days ago`;
+}
+
+let state = null;
+let editing = false;
+
+function renderAgents() {
+  const box = document.getElementById("agents");
+  box.replaceChildren();
+  if (!state.agents.length) { box.append(el("p", { class: "sub" }, t("noAgents"))); return; }
+  for (const agent of state.agents) {
+    const detail = agent.waiting || agent.activity || agent.prompt || "";
+    box.append(el("div", { class: "item" },
+      el("div", {}, el("strong", {}, `${agent.kind} · ${agent.computer}`), agent.project ? el("span", { class: "badge" }, agent.project) : null,
+        el("span", { class: `badge state-${agent.state}` }, t(agent.state))),
+      detail ? el("div", { class: "sub" }, detail.split("\n")[0].slice(0, 160)) : null));
+  }
+}
+
+function renderComputers() {
+  const box = document.getElementById("computers");
+  box.replaceChildren();
+  if (!state.computers.length) { box.append(el("p", { class: "sub" }, t("noComputers"))); return; }
+  const now = Date.now() / 1000;
+  for (const computer of state.computers) {
+    const agents = computer.agents.map((a) => (a === "codex" ? "Codex" : "Claude Code")).join(" · ");
+    const status = computer.last_seen ? `${t("seen")} ${ago(now - computer.last_seen)}` : t("never");
+    const details = el("details", {}, el("summary", { class: "sub" }, t("setup")), copyBlock(computer.command));
+    const confirm = el("div", { class: "confirm hidden" },
+      el("p", { class: "sub" }, t("removeConfirm")), copyBlock(computer.uninstall),
+      el("div", { class: "row" }, el("span"),
+        el("button", { class: "ghost", type: "button", style: "flex:0 0 auto", onclick: () => confirm.classList.add("hidden") }, t("cancel")),
+        el("button", { class: "danger", type: "button", style: "flex:0 0 auto", onclick: async () => { await api("DELETE", `/api/computers/${encodeURIComponent(computer.id)}`); confirm.classList.add("hidden"); await refresh(); renderComputers(); } }, t("removeNow"))));
+    box.append(el("div", { class: "item" },
+      el("div", { class: "row" },
+        el("div", {}, el("strong", {}, computer.name), el("span", { class: "badge" }, computer.platform === "macos" ? "macOS" : "Windows"),
+          el("div", { class: "sub" }, `${agents} · ${status}`)),
+        el("button", { class: "danger", type: "button", style: "flex:0 0 auto", onclick: () => confirm.classList.remove("hidden") }, t("remove"))),
+      details, confirm));
+  }
+}
+
+function fillSelect(select, items, value) {
+  select.replaceChildren(...items.map((item) => el("option", { value: item.id }, zh ? item.zh : item.en)));
+  select.value = value;
+}
+
+function renderSettings() {
+  const s = state.settings;
+  fillSelect(document.getElementById("scene"), state.scenes, s.scene);
+  fillSelect(document.getElementById("music"), state.music, s.music);
+  const staleChoices = [5, 10, 20, 30, 60].map((m) => ({ id: String(m), zh: `${m} ${t("minutes")}`, en: `${m} ${t("minutes")}` }));
+  if (!staleChoices.some((c) => c.id === String(s.stale_minutes))) staleChoices.push({ id: String(s.stale_minutes), zh: `${s.stale_minutes} ${t("minutes")}`, en: `${s.stale_minutes} ${t("minutes")}` });
+  fillSelect(document.getElementById("stale"), staleChoices, String(s.stale_minutes));
+  for (const [id, key] of [["musicVolume", "music_volume"], ["sfxVolume", "sfx_volume"]]) {
+    const input = document.getElementById(id);
+    input.value = s[key];
+    input.nextElementSibling.textContent = s[key];
+  }
+  document.getElementById("voice").checked = s.voice;
+}
+
+async function refresh() {
+  try {
+    state = await api("GET", "/api/state");
+  } catch (error) {
+    if (error.status === 401) { showLogin(); }
+    return;
+  }
+  document.getElementById("login").classList.add("hidden");
+  document.getElementById("app").classList.remove("hidden");
+  renderAgents();
+  if (!document.querySelector("#computers details[open], #computers .confirm:not(.hidden)")) renderComputers();
+  if (!editing) renderSettings();
+  if (!document.getElementById("name").value) document.getElementById("name").placeholder = zh ? "例如：MacBook" : "e.g. MacBook";
+}
+
+function showLogin() {
+  document.getElementById("app").classList.add("hidden");
+  document.getElementById("login").classList.remove("hidden");
+  document.getElementById("code").focus();
+}
+
+document.getElementById("loginForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const code = document.getElementById("code").value.replace(/\D/g, "");
+  try {
+    await api("POST", "/api/login", { code });
+    document.getElementById("loginError").textContent = "";
+    refresh();
+  } catch (error) {
+    document.getElementById("loginError").textContent = t(error.status === 429 ? "tooMany" : "wrongCode");
+  }
+});
+
+document.getElementById("addForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const platform = document.querySelector("input[name=platform]:checked").value;
+  const agents = [...document.querySelectorAll("input[name=agent]:checked")].map((input) => input.value);
+  const name = document.getElementById("name").value.trim() || (platform === "macos" ? "Mac" : "Windows PC");
+  const error = document.getElementById("addError");
+  try {
+    const computer = await api("POST", "/api/computers", { name, platform, agents });
+    error.textContent = "";
+    const steps = el("ol", {},
+      el("li", {}, t(platform === "macos" ? "stepMac" : "stepWin"), copyBlock(computer.command)),
+      agents.includes("codex") ? el("li", {}, t("stepTrust")) : null,
+      agents.includes("claude") ? el("li", {}, t("stepClaude")) : null,
+      el("li", {}, t("stepDone")));
+    const added = document.getElementById("added");
+    added.replaceChildren(el("h2", { style: "margin-top:16px" }, computer.name), steps);
+    added.classList.remove("hidden");
+    document.getElementById("name").value = "";
+    refresh();
+  } catch (e) {
+    error.textContent = e.message;
+  }
+});
+
+let saveTimer = 0;
+let pending = {};
+function saveSettings(patch) {
+  editing = true;
+  pending = { ...pending, ...patch };
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    const changes = pending;
+    pending = {};
+    try {
+      state.settings = await api("PUT", "/api/settings", changes);
+      const saved = document.getElementById("saved");
+      saved.textContent = t("saved");
+      setTimeout(() => { saved.textContent = ""; }, 1500);
+    } finally { editing = false; }
+  }, 250);
+}
+document.getElementById("scene").addEventListener("change", (e) => saveSettings({ scene: e.target.value }));
+document.getElementById("music").addEventListener("change", (e) => saveSettings({ music: e.target.value }));
+document.getElementById("stale").addEventListener("change", (e) => saveSettings({ stale_minutes: Number(e.target.value) }));
+document.getElementById("voice").addEventListener("change", (e) => saveSettings({ voice: e.target.checked }));
+for (const [id, key] of [["musicVolume", "music_volume"], ["sfxVolume", "sfx_volume"]]) {
+  const input = document.getElementById(id);
+  input.addEventListener("input", () => { input.nextElementSibling.textContent = input.value; editing = true; });
+  input.addEventListener("change", () => saveSettings({ [key]: Number(input.value) }));
+}
+
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

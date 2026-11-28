@@ -1,0 +1,27 @@
+[package]
+name = "bud-office"
+description = "Bud Office · 牛马办公室: a pixel office on a Gizlet handheld that shows what your AI coding agents are doing."
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.88"
+publish = false
+
+[[bin]]
+name = "bud-office"
+path = "src/main.rs"
+
+[features]
+# Gizlet OS: link Gizlet runtime 1's libraylib.so.600 (DRM, OpenGL ES)
+# instead of letting raylib-sys build a desktop raylib. See build.rs.
+gizlet-os = ["raylib-sys/nobuild"]
+
+[dependencies]
+raylib-sys = "6.0"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+strip = true

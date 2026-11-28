@@ -47,6 +47,7 @@ jobs:
       - name: Render the office
         run: |
           cargo build --locked --release
+          mkdir -p shots
           for view in office detail pending menu pairing; do
             BUD_OFFICE_CAPTURE="shots/$view.png" BUD_OFFICE_VIEW="$view" BUD_OFFICE_HOUR=14 BUD_OFFICE_AT=13 \
               xvfb-run -a -s '-screen 0 1280x960x24' target/release/bud-office

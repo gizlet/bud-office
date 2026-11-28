@@ -1,0 +1,72 @@
+id = "io.gizlet.bud-office"
+name = "Bud Office"
+version = "0.0.0"
+category = "app"
+description = "A pixel office on your handheld where every Codex and Claude Code session on your computers is a little worker at a desk. See who is busy, who needs you and who is done."
+tags = ["ai", "agents", "codex", "claude", "productivity", "pixel-art"]
+color = "#C8553D"
+license = "MIT"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.jpg"
+screenshots = [
+    "store/screenshots/office.png",
+    "store/screenshots/detail.png",
+    "store/screenshots/pending.png",
+    "store/screenshots/pairing.png",
+]
+
+[names]
+zh-CN = "牛马办公室"
+
+[descriptions]
+zh-CN = "掌机上的像素办公室：电脑上的每个 Codex 和 Claude Code 会话都是坐在工位上的小牛马。谁在忙、谁在等你、谁已完成，一眼就知道。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "dpad"
+action = "Choose a desk"
+actions = { zh-CN = "选择工位" }
+
+[[controls]]
+button = "a"
+action = "Open the agent's details"
+actions = { zh-CN = "查看 Agent 详情" }
+
+[[controls]]
+button = "b"
+action = "Back"
+actions = { zh-CN = "返回" }
+
+[[controls]]
+button = "x"
+action = "What needs you"
+actions = { zh-CN = "待处理列表" }
+
+[[controls]]
+button = "y"
+action = "Change the scene"
+actions = { zh-CN = "换场景" }
+
+[[controls]]
+button = "l"
+action = "Previous music"
+actions = { zh-CN = "上一首音乐" }
+
+[[controls]]
+button = "r"
+action = "Next music"
+actions = { zh-CN = "下一首音乐" }
+
+[[controls]]
+button = "start"
+action = "Settings and pairing"
+actions = { zh-CN = "设置与连接电脑" }
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/bud-office"
