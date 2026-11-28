@@ -1,0 +1,31 @@
+name: Release to Gizlet Store
+
+# Change `version` in gizlet.toml and merge to main: this builds the package,
+# tags v<version>, publishes the GitHub Release and indexes it on the Store.
+# An unchanged version skips publishing. See https://github.com/gizlet/.github.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  package:
+    if: >-
+      github.ref_type == 'tag'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/package.yml
+    with:
+      ref: ${{ github.sha }}
+
+  release:
+    needs: package
+    permissions:
+      contents: write
+      id-token: write
+    uses: gizlet/.github/.github/workflows/store-release.yml@latest
