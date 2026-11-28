@@ -30,6 +30,8 @@ const PAGE: &str = include_str!("web/index.html");
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_BODY: usize = 64 * 1024;
 const MAX_CONNECTIONS: usize = 24;
+/// How long a client has to send its whole request.
+const REQUEST_TIME: Duration = Duration::from_secs(10);
 const SESSION_DAYS: u64 = 30;
 const MAX_FAILURES: u32 = 5;
 
@@ -171,10 +173,29 @@ pub fn start(shared: SharedRef, store: Arc<Store>, port: u16) -> std::io::Result
     Ok(())
 }
 
+/// Reads from a connection until a deadline for the whole request, so a
+/// slow client cannot hold a connection slot for long.
+struct Deadline<'a> {
+    stream: &'a TcpStream,
+    until: Instant,
+}
+
+impl Read for Deadline<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        let mut stream = self.stream;
+        stream.read(buf)
+    }
+}
+
 fn serve(mut stream: TcpStream, shared: &SharedRef, store: &Store) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-    let response = match read_request(&mut stream) {
+    let mut reader = Deadline { stream: &stream, until: Instant::now() + REQUEST_TIME };
+    let response = match read_request(&mut reader) {
         Ok(request) => route(&request, shared, store),
         Err(status) => Response::error(status, reason(status)),
     };

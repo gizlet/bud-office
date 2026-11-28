@@ -63,6 +63,8 @@ pub struct Agent {
     pub unread: bool,
     /// When the character started walking out.
     pub leaving: Option<f64>,
+    /// The turn last started, when the agent names its turns.
+    current_turn: Option<String>,
     finished_turn: Option<String>,
     finished_at: f64,
     asked_tool: Option<String>,
@@ -165,6 +167,7 @@ impl Office {
                     subagents: 0,
                     unread: false,
                     leaving: None,
+                    current_turn: None,
                     finished_turn: None,
                     finished_at: f64::NEG_INFINITY,
                     asked_tool: None,
@@ -187,6 +190,13 @@ impl Office {
             agent.leaving = None;
         }
         let finished_this_turn = agent.finished_turn.is_some() && agent.finished_turn == event.turn;
+        // A hook of an earlier turn that arrives after the next prompt.
+        let earlier_turn = event.turn.is_some() && agent.current_turn.is_some() && event.turn != agent.current_turn;
+        if earlier_turn
+            && matches!(event.action, Action::NeedsYou(_) | Action::Done(_) | Action::Failed(_) | Action::Interrupted)
+        {
+            return cues;
+        }
         let set = |agent: &mut Agent, state: State| {
             if agent.state != state {
                 agent.state = state;
@@ -204,6 +214,7 @@ impl Office {
                 agent.error = None;
                 agent.unread = false;
                 agent.finished_turn = None;
+                agent.current_turn = event.turn.clone();
                 set(agent, State::Working);
                 cues.push(Cue::Started(id));
             }
@@ -386,6 +397,19 @@ mod tests {
         assert_eq!(office.agents[0].state, State::Done);
         assert_eq!(office.agents[0].turns, 1);
         assert_eq!(office.agents[0].tools, 1);
+    }
+
+    #[test]
+    fn a_late_stop_of_the_last_turn_leaves_the_next_one_working() {
+        let mut office = Office::default();
+        office.apply(event("s", Some("t1"), Action::Prompt("one".into())), "Mac", 0.0);
+        office.apply(event("s", Some("t2"), Action::Prompt("two".into())), "Mac", 1.0);
+        let cues = office.apply(event("s", Some("t1"), Action::Done(Some("one done".into()))), "Mac", 1.1);
+        assert!(cues.is_empty());
+        office.apply(event("s", Some("t1"), Action::NeedsYou("Bash: ls".into())), "Mac", 1.2);
+        assert_eq!((office.agents[0].state, office.agents[0].reply.as_deref()), (State::Working, None));
+        office.apply(event("s", Some("t2"), Action::Done(Some("two done".into()))), "Mac", 2.0);
+        assert_eq!((office.agents[0].state, office.agents[0].reply.as_deref()), (State::Done, Some("two done")));
     }
 
     #[test]

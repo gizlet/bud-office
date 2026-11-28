@@ -150,6 +150,8 @@ impl Text {
     }
 
     fn rebuild(&mut self) {
+        // Text queued this frame still uses the old atlases: draw it first.
+        unsafe { ffi::rlDrawRenderBatchActive() };
         for (_, _, font) in self.faces.drain(..) {
             unsafe { ffi::UnloadFont(font) };
         }

@@ -335,12 +335,16 @@ document.getElementById("addForm").addEventListener("submit", async (event) => {
 });
 
 let saveTimer = 0;
+let pending = {};
 function saveSettings(patch) {
   editing = true;
+  pending = { ...pending, ...patch };
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
+    const changes = pending;
+    pending = {};
     try {
-      state.settings = await api("PUT", "/api/settings", patch);
+      state.settings = await api("PUT", "/api/settings", changes);
       const saved = document.getElementById("saved");
       saved.textContent = t("saved");
       setTimeout(() => { saved.textContent = ""; }, 1500);

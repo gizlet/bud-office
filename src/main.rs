@@ -166,6 +166,9 @@ fn main() {
         unsafe {
             let mut image = ffi::LoadImageFromTexture(canvas.texture);
             ffi::ImageFlipVertical(&mut image);
+            if let Some(dir) = std::path::Path::new(&path).parent().filter(|d| !d.as_os_str().is_empty()) {
+                let _ = std::fs::create_dir_all(dir);
+            }
             let path = std::ffi::CString::new(path.as_str()).unwrap();
             let ok = ffi::ExportImage(image, path.as_ptr());
             ffi::UnloadImage(image);
