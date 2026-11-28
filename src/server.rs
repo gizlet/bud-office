@@ -464,12 +464,16 @@ fn api(request: &Request, parts: &[&str], shared: &SharedRef, store: &Store) -> 
             Response::json(200, computer_json(&computer, &guard.address))
         }
         ("DELETE", ["computers", id]) => {
-            let before = guard.config.computers.len();
-            guard.config.computers.retain(|c| c.id != *id);
-            if guard.config.computers.len() == before {
+            let Some(index) = guard.config.computers.iter().position(|c| c.id == *id) else {
                 return Response::error(404, "no such computer");
+            };
+            let removed = guard.config.computers.remove(index);
+            // A removal that is not saved would come back after a restart,
+            // with its token valid again.
+            if let Err(error) = store.save(&guard.config) {
+                guard.config.computers.insert(index, removed);
+                return Response::error(500, &format!("could not save: {error}"));
             }
-            let _ = store.save(&guard.config);
             Response::json(200, json!({ "ok": true }))
         }
         ("PUT", ["settings"]) => {

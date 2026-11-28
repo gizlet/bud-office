@@ -103,9 +103,10 @@ pub fn line(x1: f32, y1: f32, x2: f32, y2: f32, color: Color) {
 }
 
 pub fn triangle(a: (f32, f32), b: (f32, f32), c: (f32, f32), color: Color) {
-    // raylib wants the corners counter-clockwise; accept either order.
+    // raylib culls triangles that are not counter-clockwise on screen (a
+    // negative cross product, as y grows downwards); accept either order.
     let cross = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
-    let (b, c) = if cross > 0.0 { (b, c) } else { (c, b) };
+    let (b, c) = if cross < 0.0 { (b, c) } else { (c, b) };
     unsafe {
         ffi::DrawTriangle(Vector2 { x: a.0, y: a.1 }, Vector2 { x: b.0, y: b.1 }, Vector2 { x: c.0, y: c.1 }, color)
     };

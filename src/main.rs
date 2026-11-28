@@ -200,7 +200,9 @@ fn main() {
             ffi::EndTextureMode();
             let (sw, sh) = (ffi::GetRenderWidth() as f32, ffi::GetRenderHeight() as f32);
             // Whole-pixel scaling keeps the pixel art sharp; letterbox the rest.
-            let k = (sw / gfx::W as f32).min(sh / gfx::H as f32).floor().max(1.0);
+            // A window smaller than the canvas shrinks it to fit.
+            let fit = (sw / gfx::W as f32).min(sh / gfx::H as f32);
+            let k = if fit >= 1.0 { fit.floor() } else { fit };
             let (dw, dh) = (gfx::W as f32 * k, gfx::H as f32 * k);
             let dest = Rectangle { x: ((sw - dw) / 2.0).floor(), y: ((sh - dh) / 2.0).floor(), width: dw, height: dh };
             let source = Rectangle { x: 0.0, y: 0.0, width: gfx::W as f32, height: -(gfx::H as f32) };
