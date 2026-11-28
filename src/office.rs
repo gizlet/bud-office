@@ -228,7 +228,9 @@ impl Office {
             Action::Tool { name, summary, after } => {
                 // A late tool event of a finished turn changes nothing.
                 let late = finished_this_turn || (event.turn.is_none() && now - agent.finished_at < 2.0);
-                if late {
+                // A tool that started before the turn failed may report
+                // afterwards; only a new tool means the agent went on.
+                if late || (agent.state == State::Failed && after) {
                     return cues;
                 }
                 if !after {
@@ -443,6 +445,19 @@ mod tests {
         office.apply(event("s", Some("t"), asked), "Mac", 1.0);
         office.apply(event("s", Some("t"), tool("Bash", false)), "Mac", 1.2);
         assert_eq!(office.agents[0].state, State::Waiting);
+    }
+
+    #[test]
+    fn a_late_tool_report_keeps_a_failure() {
+        let mut office = Office::default();
+        office.apply(event("s", Some("t"), Action::Prompt(String::new())), "Mac", 0.0);
+        office.apply(event("s", Some("t"), tool("Bash", false)), "Mac", 1.0);
+        office.apply(event("s", Some("t"), Action::Failed("rate limited".into())), "Mac", 2.0);
+        office.apply(event("s", Some("t"), tool("Bash", true)), "Mac", 2.3);
+        let id = office.agents[0].id;
+        assert_eq!((office.agents[0].state, office.pending()), (State::Failed, vec![id]));
+        office.apply(event("s", Some("t"), tool("Read", false)), "Mac", 8.0);
+        assert_eq!(office.agents[0].state, State::Working);
     }
 
     #[test]

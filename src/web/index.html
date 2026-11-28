@@ -248,7 +248,7 @@ function renderComputers() {
       el("p", { class: "sub" }, t("removeConfirm")), copyBlock(computer.uninstall),
       el("div", { class: "row" }, el("span"),
         el("button", { class: "ghost", type: "button", style: "flex:0 0 auto", onclick: () => confirm.classList.add("hidden") }, t("cancel")),
-        el("button", { class: "danger", type: "button", style: "flex:0 0 auto", onclick: async () => { await api("DELETE", `/api/computers/${encodeURIComponent(computer.id)}`); refresh(); } }, t("removeNow"))));
+        el("button", { class: "danger", type: "button", style: "flex:0 0 auto", onclick: async () => { await api("DELETE", `/api/computers/${encodeURIComponent(computer.id)}`); confirm.classList.add("hidden"); await refresh(); renderComputers(); } }, t("removeNow"))));
     box.append(el("div", { class: "item" },
       el("div", { class: "row" },
         el("div", {}, el("strong", {}, computer.name), el("span", { class: "badge" }, computer.platform === "macos" ? "macOS" : "Windows"),
