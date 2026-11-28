@@ -40,6 +40,8 @@ pub struct Shared {
     /// The pairing code on the screen.
     pub code: String,
     failures: u32,
+    /// No pairing code is checked before this.
+    locked_until: Instant,
     sessions: Vec<(String, Instant)>,
     /// Hook events for the office, in arrival order.
     pub inbox: Vec<Event>,
@@ -61,6 +63,7 @@ impl Shared {
             config,
             code: secret::pairing_code(),
             failures: 0,
+            locked_until: Instant::now(),
             sessions: Vec::new(),
             inbox: Vec::new(),
             hellos: Vec::new(),
@@ -144,6 +147,7 @@ fn reason(status: u16) -> &'static str {
         405 => "Method Not Allowed",
         409 => "Conflict",
         413 => "Payload Too Large",
+        429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         _ => "Error",
     }
@@ -355,14 +359,20 @@ fn login(request: &Request, shared: &SharedRef) -> Response {
         .and_then(|v| v.get("code").and_then(Value::as_str).map(|s| s.chars().filter(char::is_ascii_digit).collect()))
         .unwrap_or_default();
     let mut guard = shared.lock().unwrap();
+    // One guess a second at most, from all connections together, and a
+    // minute's pause with a new code after MAX_FAILURES wrong ones.
+    let now = Instant::now();
+    if now < guard.locked_until {
+        return Response::error(429, "too many tries");
+    }
     if !secret::same(&code, &guard.code) {
         guard.failures += 1;
+        guard.locked_until = now + Duration::from_secs(1);
         if guard.failures >= MAX_FAILURES {
             guard.failures = 0;
             guard.code = secret::pairing_code();
+            guard.locked_until = now + Duration::from_secs(60);
         }
-        drop(guard);
-        std::thread::sleep(Duration::from_millis(500));
         return Response::error(401, "wrong code");
     }
     guard.failures = 0;
@@ -581,15 +591,24 @@ mod tests {
         let (shared, store) = setup();
         let first = shared.lock().unwrap().code.clone();
         let wrong = if first == "000000" { "111111" } else { "000000" };
-        for _ in 0..MAX_FAILURES {
-            let body = format!(r#"{{"code":"{wrong}"}}"#);
-            assert_eq!(
-                route(&request("POST", "/api/login", &body, &[("x-bud-office", "1")]), &shared, &store).status,
-                401
-            );
+        let login = |code: &str| {
+            let body = format!(r#"{{"code":"{code}"}}"#);
+            route(&request("POST", "/api/login", &body, &[("x-bud-office", "1")]), &shared, &store).status
+        };
+        assert_eq!(login(wrong), 401);
+        // Another guess right away is not even checked.
+        assert_eq!(login(&first), 429);
+        for _ in 1..MAX_FAILURES {
+            shared.lock().unwrap().locked_until = Instant::now();
+            assert_eq!(login(wrong), 401);
         }
-        // A new code was drawn; it may rarely equal the old one.
+        // A new code was drawn (it may rarely equal the old one) and
+        // pairing pauses for a minute.
         assert_eq!(shared.lock().unwrap().failures, 0);
+        let code = shared.lock().unwrap().code.clone();
+        assert_eq!(login(&code), 429);
+        shared.lock().unwrap().locked_until = Instant::now();
+        assert_eq!(login(&code), 200);
     }
 
     #[test]

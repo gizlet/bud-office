@@ -23,8 +23,12 @@ pub enum Action {
         summary: String,
         after: bool,
     },
-    /// The agent asks the user to approve something.
-    NeedsYou(String),
+    /// The agent asks the user to approve something: the tool, when known,
+    /// and what to show.
+    NeedsYou {
+        tool: Option<String>,
+        text: String,
+    },
     /// The turn finished; the reply, when known.
     Done(Option<String>),
     /// The turn failed.
@@ -120,16 +124,17 @@ pub fn interpret(agent: AgentKind, computer: &str, payload: &Value) -> Option<Ev
             let input = payload.get("tool_input");
             let why = input.and_then(|i| i.get("description")).and_then(Value::as_str).map(first_line);
             let what = tool_summary(&name, input);
-            Action::NeedsYou(match why.filter(|w| !w.is_empty()) {
+            let text = match why.filter(|w| !w.is_empty()) {
                 Some(why) if !what.is_empty() => format!("{why}\n{what}"),
                 Some(why) => why,
                 None if !what.is_empty() => format!("{name}: {what}"),
-                None => name,
-            })
+                None => name.clone(),
+            };
+            Action::NeedsYou { tool: (!name.is_empty()).then_some(name), text }
         }
         "Notification" => match payload.get("notification_type").and_then(Value::as_str) {
             Some("permission_prompt" | "elicitation_dialog" | "elicitation_url_dialog" | "agent_needs_input") => {
-                Action::NeedsYou(text(payload, "message").unwrap_or_default())
+                Action::NeedsYou { tool: None, text: text(payload, "message").unwrap_or_default() }
             }
             _ => return None,
         },
@@ -230,7 +235,10 @@ mod tests {
         let mut ask = base("PermissionRequest");
         ask["tool_name"] = json!("Bash");
         ask["tool_input"] = json!({"command":"git push","description":"Push the branch"});
-        assert_eq!(read(AgentKind::Codex, ask), Some(Action::NeedsYou("Push the branch\ngit push".into())));
+        assert_eq!(
+            read(AgentKind::Codex, ask),
+            Some(Action::NeedsYou { tool: Some("Bash".into()), text: "Push the branch\ngit push".into() })
+        );
         let mut stop = base("Stop");
         stop["last_assistant_message"] = json!("All tests pass.");
         assert_eq!(read(AgentKind::Codex, stop), Some(Action::Done(Some("All tests pass.".into()))));
@@ -255,7 +263,7 @@ mod tests {
         note["message"] = json!("Claude needs your permission to use Bash");
         assert_eq!(
             read(AgentKind::Claude, note.clone()),
-            Some(Action::NeedsYou("Claude needs your permission to use Bash".into()))
+            Some(Action::NeedsYou { tool: None, text: "Claude needs your permission to use Bash".into() })
         );
         note["notification_type"] = json!("idle_prompt");
         assert_eq!(read(AgentKind::Claude, note), None);

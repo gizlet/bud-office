@@ -193,7 +193,14 @@ impl Office {
         // A hook of an earlier turn that arrives after the next prompt.
         let earlier_turn = event.turn.is_some() && agent.current_turn.is_some() && event.turn != agent.current_turn;
         if earlier_turn
-            && matches!(event.action, Action::NeedsYou(_) | Action::Done(_) | Action::Failed(_) | Action::Interrupted)
+            && matches!(
+                event.action,
+                Action::Tool { .. }
+                    | Action::NeedsYou { .. }
+                    | Action::Done(_)
+                    | Action::Failed(_)
+                    | Action::Interrupted
+            )
         {
             return cues;
         }
@@ -244,13 +251,15 @@ impl Office {
                     }
                 }
             }
-            Action::NeedsYou(reason) => {
+            Action::NeedsYou { tool, text } => {
                 if finished_this_turn {
                     return cues;
                 }
-                agent.asked_tool = reason.split([':', '\n']).next().map(|s| s.trim().to_string());
-                agent.asked_at = now;
-                agent.waiting = Some(reason);
+                if tool.is_some() {
+                    agent.asked_tool = tool;
+                    agent.asked_at = now;
+                }
+                agent.waiting = Some(text);
                 agent.unread = true;
                 if agent.state != State::Waiting {
                     set(agent, State::Waiting);
@@ -369,6 +378,10 @@ mod tests {
         }
     }
 
+    fn ask(tool: &str, text: &str) -> Action {
+        Action::NeedsYou { tool: Some(tool.into()), text: text.into() }
+    }
+
     fn tool(name: &str, after: bool) -> Action {
         Action::Tool { name: name.into(), summary: "x".into(), after }
     }
@@ -384,7 +397,7 @@ mod tests {
         office.apply(event("s", Some("t"), Action::Prompt("fix it".into())), "Mac", 1.0);
         assert_eq!(office.agents[0].state, State::Working);
         office.apply(event("s", Some("t"), tool("Bash", false)), "Mac", 2.0);
-        office.apply(event("s", Some("t"), Action::NeedsYou("Bash: git push".into())), "Mac", 2.1);
+        office.apply(event("s", Some("t"), ask("Bash", "Bash: git push")), "Mac", 2.1);
         assert_eq!(office.agents[0].state, State::Waiting);
         assert_eq!(office.pending(), vec![id]);
         office.apply(event("s", Some("t"), tool("Bash", true)), "Mac", 9.0);
@@ -406,17 +419,37 @@ mod tests {
         office.apply(event("s", Some("t2"), Action::Prompt("two".into())), "Mac", 1.0);
         let cues = office.apply(event("s", Some("t1"), Action::Done(Some("one done".into()))), "Mac", 1.1);
         assert!(cues.is_empty());
-        office.apply(event("s", Some("t1"), Action::NeedsYou("Bash: ls".into())), "Mac", 1.2);
+        office.apply(event("s", Some("t1"), ask("Bash", "Bash: ls")), "Mac", 1.2);
         assert_eq!((office.agents[0].state, office.agents[0].reply.as_deref()), (State::Working, None));
         office.apply(event("s", Some("t2"), Action::Done(Some("two done".into()))), "Mac", 2.0);
         assert_eq!((office.agents[0].state, office.agents[0].reply.as_deref()), (State::Done, Some("two done")));
     }
 
     #[test]
+    fn a_late_tool_event_of_the_last_turn_keeps_the_approval() {
+        let mut office = Office::default();
+        office.apply(event("s", Some("t1"), Action::Prompt(String::new())), "Mac", 0.0);
+        office.apply(event("s", Some("t2"), Action::Prompt(String::new())), "Mac", 1.0);
+        office.apply(event("s", Some("t2"), ask("Bash", "Bash: git push")), "Mac", 2.0);
+        office.apply(event("s", Some("t1"), tool("Read", true)), "Mac", 3.0);
+        assert_eq!(office.agents[0].state, State::Waiting);
+    }
+
+    #[test]
+    fn an_approval_with_a_description_still_matches_its_tool() {
+        let mut office = Office::default();
+        office.apply(event("s", Some("t"), Action::Prompt(String::new())), "Mac", 0.0);
+        let asked = Action::NeedsYou { tool: Some("Bash".into()), text: "Push the branch\ngit push".into() };
+        office.apply(event("s", Some("t"), asked), "Mac", 1.0);
+        office.apply(event("s", Some("t"), tool("Bash", false)), "Mac", 1.2);
+        assert_eq!(office.agents[0].state, State::Waiting);
+    }
+
+    #[test]
     fn a_tool_event_racing_its_approval_request_keeps_waiting() {
         let mut office = Office::default();
         office.apply(event("s", Some("t"), Action::Prompt(String::new())), "Mac", 0.0);
-        office.apply(event("s", Some("t"), Action::NeedsYou("Bash: rm -rf build".into())), "Mac", 1.0);
+        office.apply(event("s", Some("t"), ask("Bash", "Bash: rm -rf build")), "Mac", 1.0);
         office.apply(event("s", Some("t"), tool("Bash", false)), "Mac", 1.1);
         assert_eq!(office.agents[0].state, State::Waiting);
         office.apply(event("s", Some("t"), tool("Read", false)), "Mac", 5.0);

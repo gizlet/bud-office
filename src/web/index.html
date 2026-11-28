@@ -132,6 +132,7 @@ const T = {
   loginTitle: ["Pair with the handheld", "连接掌机"],
   loginHelp: ["Enter the 6-digit code shown on the handheld (Start → Connect computers).", "输入掌机上显示的 6 位配对码（Start → 连接电脑）。"],
   loginButton: ["Continue", "继续"],
+  tooMany: ["Too many tries. Wait a minute, then enter the code on the handheld.", "尝试次数太多。请等一分钟，再输入掌机上显示的配对码。"],
   wrongCode: ["That code is not right. Check the handheld; after 5 tries it shows a new one.", "配对码不对。请看掌机屏幕，输错 5 次会换一个新码。"],
   agentsTitle: ["In the office now", "办公室现在"],
   noAgents: ["Nobody is working yet. Start a Codex or Claude Code task on a paired computer.", "还没有人上班。在已连接的电脑上开始一个 Codex 或 Claude Code 任务吧。"],
@@ -305,8 +306,8 @@ document.getElementById("loginForm").addEventListener("submit", async (event) =>
     await api("POST", "/api/login", { code });
     document.getElementById("loginError").textContent = "";
     refresh();
-  } catch {
-    document.getElementById("loginError").textContent = t("wrongCode");
+  } catch (error) {
+    document.getElementById("loginError").textContent = t(error.status === 429 ? "tooMany" : "wrongCode");
   }
 });
 
