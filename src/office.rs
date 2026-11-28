@@ -203,9 +203,13 @@ impl Office {
         if let Some(cwd) = &event.cwd {
             agent.project = project_of(cwd);
         }
-        if agent.leaving.is_some() && event.action != Action::Leave {
-            // The session came back before its character left.
-            agent.leaving = None;
+        if agent.leaving.is_some() {
+            match event.action {
+                // The session came back before its character left.
+                Action::Arrive | Action::Prompt(_) => agent.leaving = None,
+                // Hooks of the ended session that arrive late.
+                _ => return cues,
+            }
         }
         let set = |agent: &mut Agent, state: State| {
             if agent.state != state {
@@ -595,6 +599,18 @@ mod tests {
         office.apply(event("s", None, ask("Bash", "Bash: git push")), "Mac", 1.7);
         office.apply(event("s", None, tool("Bash", true)), "Mac", 2.5);
         assert_eq!(office.agents[0].state, State::Working);
+    }
+
+    #[test]
+    fn late_events_after_the_session_ended_change_nothing() {
+        let mut office = Office::default();
+        office.apply(event("s", Some("t"), Action::Prompt(String::new())), "Mac", 0.0);
+        office.apply(event("s", Some("t"), Action::Leave), "Mac", 1.0);
+        office.apply(event("s", Some("t"), Action::Done(None)), "Mac", 1.2);
+        office.apply(event("s", Some("t"), tool("Bash", true)), "Mac", 1.3);
+        assert!(office.agents[0].leaving.is_some());
+        office.apply(event("s", Some("t2"), Action::Prompt("again".into())), "Mac", 2.0);
+        assert_eq!((office.agents[0].leaving, office.agents[0].state), (None, State::Working));
     }
 
     #[test]
