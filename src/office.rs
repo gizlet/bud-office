@@ -63,8 +63,12 @@ pub struct Agent {
     pub unread: bool,
     /// When the character started walking out.
     pub leaving: Option<f64>,
-    /// The turn last started, when the agent names its turns.
+    /// The latest turn, when the agent names its turns, and whether its
+    /// work began (its first event may overtake its prompt).
     current_turn: Option<String>,
+    started_turn: Option<String>,
+    /// Turns that a later one replaced: their late events change nothing.
+    past_turns: Vec<String>,
     finished_turn: Option<String>,
     finished_at: f64,
     asked_tool: Option<String>,
@@ -168,6 +172,8 @@ impl Office {
                     unread: false,
                     leaving: None,
                     current_turn: None,
+                    started_turn: None,
+                    past_turns: Vec::new(),
                     finished_turn: None,
                     finished_at: f64::NEG_INFINITY,
                     asked_tool: None,
@@ -189,41 +195,67 @@ impl Office {
             // The session came back before its character left.
             agent.leaving = None;
         }
-        let finished_this_turn = agent.finished_turn.is_some() && agent.finished_turn == event.turn;
-        // A hook of an earlier turn that arrives after the next prompt.
-        let earlier_turn = event.turn.is_some() && agent.current_turn.is_some() && event.turn != agent.current_turn;
-        if earlier_turn
-            && matches!(
-                event.action,
-                Action::Tool { .. }
-                    | Action::NeedsYou { .. }
-                    | Action::Done(_)
-                    | Action::Failed(_)
-                    | Action::Interrupted
-            )
-        {
-            return cues;
-        }
         let set = |agent: &mut Agent, state: State| {
             if agent.state != state {
                 agent.state = state;
                 agent.since = now;
             }
         };
+        let turn_event = matches!(
+            event.action,
+            Action::Prompt(_)
+                | Action::Tool { .. }
+                | Action::NeedsYou { .. }
+                | Action::Done(_)
+                | Action::Failed(_)
+                | Action::Interrupted
+        );
+        if let Some(turn) = event.turn.as_ref().filter(|_| turn_event) {
+            if agent.past_turns.contains(turn) {
+                // A hook of an earlier turn that arrives after the next one began.
+                return cues;
+            }
+            if agent.current_turn.as_ref() != Some(turn) {
+                if let Some(old) = agent.current_turn.replace(turn.clone()) {
+                    agent.past_turns.push(old);
+                    if agent.past_turns.len() > 16 {
+                        agent.past_turns.remove(0);
+                    }
+                }
+            }
+        }
+        let begin = |agent: &mut Agent, cues: &mut Vec<Cue>| {
+            agent.turns += 1;
+            agent.prompt = None;
+            agent.activity = None;
+            agent.waiting = None;
+            agent.reply = None;
+            agent.error = None;
+            agent.unread = false;
+            agent.finished_turn = None;
+            agent.started_turn = event.turn.clone();
+            set(agent, State::Working);
+            cues.push(Cue::Started(id));
+        };
+        // The first event of a new turn may arrive before its prompt.
+        if turn_event
+            && !matches!(event.action, Action::Prompt(_))
+            && event.turn.is_some()
+            && agent.started_turn != event.turn
+        {
+            begin(agent, &mut cues);
+        }
+        let finished_this_turn = agent.finished_turn.is_some() && agent.finished_turn == event.turn;
         match event.action {
             Action::Arrive => {}
             Action::Prompt(prompt) => {
-                agent.turns += 1;
-                agent.prompt = (!prompt.is_empty()).then_some(prompt);
-                agent.activity = None;
-                agent.waiting = None;
-                agent.reply = None;
-                agent.error = None;
-                agent.unread = false;
-                agent.finished_turn = None;
-                agent.current_turn = event.turn.clone();
-                set(agent, State::Working);
-                cues.push(Cue::Started(id));
+                // The prompt of a turn whose work already began only adds its text.
+                if event.turn.is_none() || agent.started_turn != event.turn {
+                    begin(agent, &mut cues);
+                }
+                if !prompt.is_empty() {
+                    agent.prompt = Some(prompt);
+                }
             }
             Action::Tool { name, summary, after } => {
                 // A late tool event of a finished turn changes nothing.
@@ -238,11 +270,11 @@ impl Office {
                 }
                 agent.activity = Some(if summary.is_empty() { name.clone() } else { format!("{name} · {summary}") });
                 // The tool that asked for approval reports in just before or
-                // just after its request; neither means the user answered.
+                // just after its request, and other tools running alongside
+                // may finish meanwhile; neither means the user answered.
+                let asked = agent.asked_tool.as_deref() == Some(name.as_str());
                 let same_request = agent.state == State::Waiting
-                    && !after
-                    && agent.asked_tool.as_deref() == Some(name.as_str())
-                    && now - agent.asked_at < 1.5;
+                    && ((!after && asked && now - agent.asked_at < 1.5) || (after && !asked));
                 if !same_request {
                     if agent.state != State::Working {
                         agent.waiting = None;
@@ -457,6 +489,34 @@ mod tests {
         let id = office.agents[0].id;
         assert_eq!((office.agents[0].state, office.pending()), (State::Failed, vec![id]));
         office.apply(event("s", Some("t"), tool("Read", false)), "Mac", 8.0);
+        assert_eq!(office.agents[0].state, State::Working);
+    }
+
+    #[test]
+    fn events_of_a_new_turn_may_overtake_its_prompt() {
+        let mut office = Office::default();
+        office.apply(event("s", Some("t1"), Action::Prompt("one".into())), "Mac", 0.0);
+        office.apply(event("s", Some("t1"), Action::Done(None)), "Mac", 1.0);
+        let id = office.agents[0].id;
+        let cues = office.apply(event("s", Some("t2"), ask("Bash", "Bash: git push")), "Mac", 2.0);
+        assert_eq!(cues, vec![Cue::Started(id), Cue::NeedsYou(id)]);
+        let cues = office.apply(event("s", Some("t2"), Action::Prompt("two".into())), "Mac", 2.1);
+        assert!(cues.is_empty());
+        let agent = &office.agents[0];
+        assert_eq!((agent.state, agent.prompt.as_deref(), agent.turns), (State::Waiting, Some("two"), 2));
+        office.apply(event("s", Some("t2"), Action::Done(None)), "Mac", 3.0);
+        assert_eq!(office.agents[0].state, State::Done);
+    }
+
+    #[test]
+    fn another_tool_finishing_keeps_the_approval() {
+        let mut office = Office::default();
+        office.apply(event("s", Some("t"), Action::Prompt(String::new())), "Mac", 0.0);
+        office.apply(event("s", Some("t"), tool("Read", false)), "Mac", 0.5);
+        office.apply(event("s", Some("t"), ask("Bash", "Bash: git push")), "Mac", 1.0);
+        office.apply(event("s", Some("t"), tool("Read", true)), "Mac", 3.0);
+        assert_eq!(office.agents[0].state, State::Waiting);
+        office.apply(event("s", Some("t"), tool("Bash", true)), "Mac", 9.0);
         assert_eq!(office.agents[0].state, State::Working);
     }
 

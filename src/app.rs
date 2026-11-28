@@ -508,6 +508,15 @@ impl App {
         for (id, actor) in self.actors.iter_mut() {
             // An agent given a desk from the lobby walks to it.
             if let Some(agent) = self.office.get(*id) {
+                if actor.leaving && agent.leaving.is_none() {
+                    // The session came back before its character got out:
+                    // it turns around, back along the way it came.
+                    actor.leaving = false;
+                    if let Some(desk) = actor.desk {
+                        let way = path_to(desk);
+                        actor.path = way[actor.path.len().min(way.len())..].to_vec();
+                    }
+                }
                 if agent.desk != actor.desk && !actor.leaving {
                     actor.desk = agent.desk;
                     if let Some(desk) = agent.desk {
