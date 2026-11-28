@@ -1,0 +1,72 @@
+# Bud Office · 牛马办公室
+
+A pixel office for [Gizlet OS](https://github.com/gizlet/os) handhelds such as the R36S. Every Codex or Claude Code session on your paired Mac or Windows PC is a character at a desk: it types while the agent works, says now and then what it is doing, raises a "!" and knocks when it needs your approval, and cheers "I'm done!" in its own voice when the turn ends.
+
+![The office](store/screenshots/office.png)
+
+| Details | Needs you | Pairing |
+| --- | --- | --- |
+| ![Details](store/screenshots/detail.png) | ![Needs you](store/screenshots/pending.png) | ![Pairing](store/screenshots/pairing.png) |
+
+## How it works
+
+The handheld runs a small web server on port 8787. Start → **Connect computers** shows its address and a six-digit pairing code. On the computer, open the address, enter the code, choose macOS or Windows and the agents, and run the one command the page gives you. That command installs a forwarding hook in `~/.bud-office` and adds it to `~/.codex/hooks.json` and `~/.claude/settings.json`, keeping every other setting; running it again repairs the setup, and the page also gives the command that removes it. In Codex, trust the new hooks once (`/hooks` in the CLI, or Settings → Hooks in the app).
+
+Hooks run in the background and post each event to `http://HANDHELD:8787/v1/hook/AGENT/TOKEN` with a per-computer token, sending at most the first 16 KiB. The handheld turns them into states: working, needs you, done, failed, and status unknown after a quiet spell. It only shows what agents report and never controls them; approvals stay on the computer.
+
+Paired computers and settings are kept in `config.json` in the app's save folder (`GIZLET_SAVE_DIR`) on the data partition.
+
+## Controls
+
+| Button | Action |
+| --- | --- |
+| D-pad | Choose a desk |
+| A | The agent's task, latest action and reply |
+| X | Everything that needs you |
+| Y | Next room: office, rainy café, space station |
+| L / R | Previous / next music |
+| Start | Settings, Connect computers, About |
+| B | Back |
+
+The office grows a row of four desks at a time, up to 24, and scrolls to the selected desk; arrows show when someone off screen needs you.
+
+## Run on a computer
+
+Requirements: [rustup](https://rustup.rs) and CMake (raylib-sys builds a desktop raylib).
+
+```sh
+cargo run --release                       # pairs with real computers on port 8787
+BUD_OFFICE_DEMO=1 cargo run --release     # an office full of made-up agents
+cargo test
+```
+
+`BUD_OFFICE_CAPTURE=shot.png` renders one 640×480 frame of the demo and exits; `BUD_OFFICE_VIEW` (`office`, `detail`, `pending`, `menu`, `pairing`, `about`), `BUD_OFFICE_SCENE`, `BUD_OFFICE_HOUR` and `BUD_OFFICE_AT` choose what it shows. On a Linux machine without a display, wrap it in `xvfb-run`. Other variables are listed at the top of [src/main.rs](src/main.rs).
+
+On a computer that runs a Magpie gateway, `BUD_OFFICE_MAGPIE=http://127.0.0.1:3425 cargo run --release` also shows the sessions working through it, without hooks: Magpie's `/v1/magpie/concurrency` tells which sessions have requests in flight, and for Codex sessions the rollout files in `~/.codex/sessions` add the project, prompt, tools and reply. Approvals ("needs you") still need the hooks.
+
+## Build the package
+
+`scripts/package.sh` builds the aarch64 binary against Gizlet runtime 1's raylib and writes `dist/io.gizlet.bud-office-VERSION-aarch64-unknown-linux-gnu-lite.gzl`. It needs Python 3.11+, zig, the Rust target `aarch64-unknown-linux-gnu`, and `GIZLET_RAYLIB_LIB` pointing at the folder with `libraylib.so` (`bazel build --config=r36s //runtime:raylib` in gizlet/os).
+
+CI runs the same build on pull requests after a `/ci` comment; changing `version` in [gizlet.toml](gizlet.toml) and merging to `main` publishes the release to the Gizlet Store.
+
+## Files
+
+| Path | Holds |
+| --- | --- |
+| `src/server.rs`, `src/web/` | The web server, the pairing page and the setup and hook scripts it serves |
+| `src/hooks.rs`, `src/office.rs` | Reading Codex and Claude Code events, and the state of every agent |
+| `src/magpie.rs` | The optional Magpie source for the desktop build |
+| `src/app.rs`, `src/scene.rs`, `src/sprites.rs`, `src/text.rs` | Drawing the office and the panels |
+| `src/audio.rs`, `src/musicbox.rs`, `sfx/generate.py` | Sound effects, voices and music |
+| `assets/` | Characters, furniture, rooms, fonts, music and sound effects |
+| `art/` | Scripts that turn the reference paintings in `art/reference` into the pixel art in `assets/` |
+
+## Credits
+
+- **Characters, furniture and rooms** were made for Bud Office from AI-generated reference art, reduced to pixel art by the scripts in `art/`, and are dedicated to the public domain (CC0).
+- **Fonts:** Lato by Łukasz Dziedzic (SIL Open Font License) and Droid Sans Fallback (Apache 2.0).
+- **Music:** Kimiko Ishizaka's *The Open Goldberg Variations* and tracks from the FreePD library, all CC0; the music box pieces are synthesized by the app. See [assets/music/CREDITS.md](assets/music/CREDITS.md).
+- **Sound effects** are synthesized by `sfx/generate.py`.
+
+The code is MIT licensed.

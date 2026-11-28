@@ -1,0 +1,78 @@
+name: Package
+
+# Tests Bud Office and builds its .gzl for aarch64 Gizlet OS. Called by CI for
+# pull requests and pushes, and by the Store release.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build.
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  package:
+    name: Test and package (ARM64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: gizlet/os
+          ref: 3f37329e22f0c1052c000d79c960bd243a46e3b2
+          path: gizlet-os
+          persist-credentials: false
+      - name: Install build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            build-essential cmake libclang-dev libgl1-mesa-dev libx11-dev libxcursor-dev \
+            libxi-dev libxinerama-dev libxrandr-dev squashfs-tools uidmap xvfb
+          if ! unshare --user --mount --map-root-user true; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            unshare --user --mount --map-root-user true
+          fi
+          rustup target add aarch64-unknown-linux-gnu
+      - name: Unit tests
+        run: cargo test --locked
+      - name: Render the office
+        run: |
+          cargo build --locked --release
+          for view in office detail pending menu pairing; do
+            BUD_OFFICE_CAPTURE="shots/$view.png" BUD_OFFICE_VIEW="$view" BUD_OFFICE_HOUR=14 BUD_OFFICE_AT=13 \
+              xvfb-run -a -s '-screen 0 1280x960x24' target/release/bud-office
+            test -s "shots/$view.png"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: screenshots
+          path: shots/*.png
+          overwrite: true
+      - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.17.1
+          use-cache: false
+      - name: Build Gizlet runtime raylib
+        working-directory: gizlet-os
+        run: bazel build --config=r36s //runtime:raylib
+      - name: Build and package
+        run: GIZLET_RAYLIB_LIB="$PWD/gizlet-os/bazel-bin/runtime" ./scripts/package.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gizlet-packages
+          path: dist/*.gzl
+          if-no-files-found: error
+          overwrite: true

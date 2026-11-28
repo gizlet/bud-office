@@ -1,0 +1,59 @@
+name: Codex review
+
+# Reviews the pull-request diff with Codex and reports the `Codex Code Review`
+# check. It runs for a comment with a `/codex-review` line, posted by gizlet-bot
+# when the pull request is opened or updated, or by a writer to review again.
+# Runs on GitHub-hosted runners and never executes pull-request code.
+# See https://github.com/gizlet/.github.
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pull_request_number:
+        description: Open pull request to review.
+        required: false
+        default: ''
+        type: string
+      head_sha:
+        description: Expected pull-request head; a moved head is skipped.
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    # Every new comment starts this workflow; only one with a /codex-review line goes on.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.pull_request_number != '')
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request
+          && contains(github.event.comment.body, '/codex-review'))
+    concurrency:
+      group: codex-review-${{ inputs.pull_request_number || github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      checks: write
+      contents: read
+      issues: write
+      pull-requests: write
+    uses: gizlet/.github/.github/workflows/codex-review.yml@latest
+    with:
+      pull_request_number: ${{ inputs.pull_request_number }}
+      head_sha: ${{ inputs.head_sha }}
+      review-instructions: >-
+        Bud Office is a pixel-art office for Gizlet handhelds (R36S, 640x480,
+        Rust and raylib through Gizlet runtime 1) that shows Codex and Claude
+        Code sessions from paired computers. Focus on the handheld's LAN web
+        server (src/server.rs: pairing, session cookies, tokens, request
+        limits), on the setup scripts it serves and the hook scripts they
+        install (src/scripts.rs, src/web/), which run on users' macOS and
+        Windows machines and edit their agent settings files, on unsafe FFI
+        with raylib, and on CPU and memory cost on a 1.3 GHz Cortex-A35.
+        Images under assets/ and art/ are binary; check that code refers to
+        files that exist.
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

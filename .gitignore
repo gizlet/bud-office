@@ -1,0 +1,6 @@
+/target
+/dist
+/save
+/art/out
+.DS_Store
+/run-local.command
