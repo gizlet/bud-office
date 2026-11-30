@@ -88,7 +88,9 @@ fn kind_of(agent: &str) -> AgentKind {
 }
 
 fn poll(body: &str, sessions: &mut HashMap<String, Session>) -> Vec<Event> {
-    active_requests(body.as_bytes()).map(|active| reconcile(active, sessions, COMPUTER, true)).unwrap_or_default()
+    snapshot(body.as_bytes())
+        .map(|(active, recent)| reconcile(active, &recent, sessions, COMPUTER, true))
+        .unwrap_or_default()
 }
 
 /// A turn ID for a session that names none; never reused, so a session the
@@ -104,12 +106,24 @@ struct Request {
     task: Option<String>,
     project: Option<String>,
     model: Option<String>,
+    /// The rollout shows `turn` finished, cancelled when `aborted`.
+    done: bool,
+    aborted: bool,
+    reply: Option<String>,
 }
 
-fn active_requests(body: &[u8]) -> Option<HashMap<String, Request>> {
+/// A relay snapshot: the sessions with requests in flight, and recently
+/// active sessions with what their rollouts say about the current turn.
+fn snapshot(body: &[u8]) -> Option<(HashMap<String, Request>, HashMap<String, Request>)> {
     let value: Value = serde_json::from_slice(body).ok()?;
-    let mut active = HashMap::new();
-    for request in value.get("active")?.as_array()?.iter().take(64) {
+    let active = requests(value.get("active")?.as_array()?);
+    let recent = value.get("recent").and_then(Value::as_array).map(|list| requests(list)).unwrap_or_default();
+    Some((active, recent))
+}
+
+fn requests(list: &[Value]) -> HashMap<String, Request> {
+    let mut requests = HashMap::new();
+    for request in list.iter().take(64) {
         let Some(session) = request.get("session").and_then(Value::as_str).filter(|s| !s.is_empty() && s.len() <= 128)
         else {
             continue;
@@ -117,15 +131,19 @@ fn active_requests(body: &[u8]) -> Option<HashMap<String, Request>> {
         let agent = request.get("agent").and_then(Value::as_str).unwrap_or("codex");
         let text =
             |key| request.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()).map(clip);
-        active.entry(session.to_owned()).or_insert_with(|| Request {
+        let flag = |key| request.get(key).and_then(Value::as_bool).unwrap_or(false);
+        requests.entry(session.to_owned()).or_insert_with(|| Request {
             kind: kind_of(agent),
             turn: text("turn"),
             task: text("task"),
             project: text("project"),
             model: text("model"),
+            done: flag("done"),
+            aborted: flag("aborted"),
+            reply: text("reply"),
         });
     }
-    Some(active)
+    requests
 }
 
 #[derive(Default)]
@@ -133,13 +151,14 @@ pub struct Relay(HashMap<String, Session>);
 
 impl Relay {
     pub fn update(&mut self, body: &[u8], computer: &str) -> Option<Vec<Event>> {
-        let active = active_requests(body)?;
-        Some(reconcile(active, &mut self.0, computer, false))
+        let (active, recent) = snapshot(body)?;
+        Some(reconcile(active, &recent, &mut self.0, computer, false))
     }
 }
 
 fn reconcile(
     active: HashMap<String, Request>,
+    recent: &HashMap<String, Request>,
     sessions: &mut HashMap<String, Session>,
     computer: &str,
     local_rollouts: bool,
@@ -168,6 +187,10 @@ fn reconcile(
         let request = active.get(id);
         let is_active = request.is_some();
         let relay = request.filter(|_| !local_rollouts);
+        // What the relay read in the session's rollout, with or without
+        // requests in flight: a gap between requests is not the turn's end.
+        let news = if local_rollouts { None } else { request.or_else(|| recent.get(id)) };
+        let over = news.is_some_and(|news| news.done);
         let new_relay_turn = relay
             .and_then(|request| request.turn.as_ref())
             .is_some_and(|turn| session.relay_turn.as_ref().is_some_and(|previous| previous != turn));
@@ -189,16 +212,18 @@ fn reconcile(
         let resumed = session.rollout.is_some()
             && latest.started.is_some()
             && latest.started.as_deref() == Some(session.done_turn.as_str());
-        let starting = is_active && !session.working && !resumed;
+        let starting = is_active && !session.working && !resumed && !over;
         let new_turn = latest.started.as_deref().is_some_and(|t| t != session.turn && t != session.done_turn);
         let began = starting || new_relay_turn || (new_turn && is_active);
         if began {
             session.working = true;
             session.turns += 1;
+            // A turn the office already closed starts afresh under a new ID.
             session.turn = latest
                 .started
                 .clone()
                 .or_else(|| relay.and_then(|request| request.turn.clone()))
+                .filter(|turn| *turn != session.done_turn)
                 .unwrap_or_else(next_turn);
             session.tool.clear();
             let cwd = relay
@@ -240,11 +265,19 @@ fn reconcile(
                 ));
             }
         }
-        if is_active {
+        let this_turn = news.is_some_and(|news| news.turn.as_deref() == Some(session.turn.as_str()));
+        let ongoing = this_turn && !over;
+        let relay_done = this_turn && over;
+        if is_active || ongoing {
             events.push(event(Action::Active, None, &session.turn));
         }
         let quiet = session.last_active.is_none_or(|t| now.duration_since(t) > QUIET);
-        if finished || (session.rollout.is_none() && quiet) {
+        if let Some(news) = news.filter(|_| relay_done) {
+            let action = if news.aborted { Action::Interrupted } else { Action::Done(news.reply.clone()) };
+            session.done_turn = session.turn.clone();
+            session.working = false;
+            events.push(event(action, None, &session.turn));
+        } else if finished || (session.rollout.is_none() && quiet && !ongoing) {
             let action = match &latest.done {
                 Some((_, _, true)) => Action::Interrupted,
                 Some((_, reply, false)) => Action::Done(reply.clone()),
@@ -505,11 +538,6 @@ mod tests {
 
     #[test]
     fn relay_resumes_a_session_it_forgot() {
-        fn feed(relay: &mut Relay, office: &mut crate::office::Office, body: &[u8], now: f64) {
-            for event in relay.update(body, "macbook").unwrap() {
-                office.apply(event, "MacBook", now);
-            }
-        }
         for (first, resumed) in [
             (
                 &br#"{"active":[{"session":"chat","turn":"t1","task":"First"}]}"#[..],
@@ -527,5 +555,47 @@ mod tests {
             feed(&mut relay, &mut office, resumed, 4000.0);
             assert_eq!((office.agents[0].state, office.agents[0].turns), (crate::office::State::Working, 2));
         }
+    }
+
+    fn feed(relay: &mut Relay, office: &mut crate::office::Office, body: &[u8], now: f64) {
+        for event in relay.update(body, "macbook").unwrap() {
+            office.apply(event, "MacBook", now);
+        }
+    }
+
+    fn go_quiet(relay: &mut Relay) {
+        relay.0.get_mut("chat").unwrap().last_active = Some(Instant::now() - QUIET * 2);
+    }
+
+    #[test]
+    fn relay_resumes_the_same_turn_after_a_quiet_gap() {
+        let mut relay = Relay::default();
+        let mut office = crate::office::Office::default();
+        let active = br#"{"active":[{"session":"chat","turn":"t1","task":"Build it"}]}"#;
+        feed(&mut relay, &mut office, active, 0.0);
+        go_quiet(&mut relay);
+        feed(&mut relay, &mut office, br#"{"active":[]}"#, 10.0);
+        assert_eq!(office.agents[0].state, crate::office::State::Done);
+        feed(&mut relay, &mut office, active, 20.0);
+        assert_eq!(office.agents[0].state, crate::office::State::Working);
+    }
+
+    #[test]
+    fn relay_keeps_a_turn_working_until_its_rollout_finishes() {
+        let mut relay = Relay::default();
+        let mut office = crate::office::Office::default();
+        feed(&mut relay, &mut office, br#"{"active":[{"session":"chat","turn":"t1","task":"Build it"}]}"#, 0.0);
+        go_quiet(&mut relay);
+        let running = br#"{"active":[],"recent":[{"session":"chat","turn":"t1"}]}"#;
+        let events = relay.update(running, "macbook").unwrap();
+        assert_eq!(events.iter().map(|event| &event.action).collect::<Vec<_>>(), [&Action::Active]);
+        feed(&mut relay, &mut office, running, 10.0);
+        assert_eq!(office.agents[0].state, crate::office::State::Working);
+        let finished = br#"{"active":[],"recent":[{"session":"chat","turn":"t1","done":true,"reply":"Built."}]}"#;
+        feed(&mut relay, &mut office, finished, 20.0);
+        assert_eq!(office.agents[0].state, crate::office::State::Done);
+        assert_eq!(office.agents[0].reply.as_deref(), Some("Built."));
+        feed(&mut relay, &mut office, br#"{"active":[{"session":"chat","turn":"t1","done":true}]}"#, 30.0);
+        assert_eq!((office.agents[0].state, office.agents[0].turns), (crate::office::State::Done, 1));
     }
 }
