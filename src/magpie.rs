@@ -49,6 +49,8 @@ struct Session {
     relay_turn: Option<String>,
     relay_task: Option<String>,
     relay_model: Option<String>,
+    /// The relay's turn ID behind the office turn, once the relay names it.
+    relay_of_turn: Option<String>,
 }
 
 /// Starts polling when `BUD_OFFICE_MAGPIE` is set.
@@ -225,6 +227,7 @@ fn reconcile(
                 .or_else(|| relay.and_then(|request| request.turn.clone()))
                 .filter(|turn| *turn != session.done_turn)
                 .unwrap_or_else(next_turn);
+            session.relay_of_turn = relay.and_then(|request| request.turn.clone());
             session.tool.clear();
             let cwd = relay
                 .and_then(|request| request.project.clone())
@@ -265,7 +268,10 @@ fn reconcile(
                 ));
             }
         }
-        let this_turn = news.is_some_and(|news| news.turn.as_deref() == Some(session.turn.as_str()));
+        if session.relay_of_turn.is_none() {
+            session.relay_of_turn = news.and_then(|news| news.turn.clone());
+        }
+        let this_turn = news.is_some_and(|news| news.turn.is_some() && news.turn == session.relay_of_turn);
         let ongoing = this_turn && !over;
         let relay_done = this_turn && over;
         if is_active || ongoing {
@@ -597,5 +603,20 @@ mod tests {
         assert_eq!(office.agents[0].reply.as_deref(), Some("Built."));
         feed(&mut relay, &mut office, br#"{"active":[{"session":"chat","turn":"t1","done":true}]}"#, 30.0);
         assert_eq!((office.agents[0].state, office.agents[0].turns), (crate::office::State::Done, 1));
+    }
+
+    #[test]
+    fn relay_follows_a_turn_named_only_later() {
+        let mut relay = Relay::default();
+        let mut office = crate::office::Office::default();
+        feed(&mut relay, &mut office, br#"{"active":[{"session":"chat"}]}"#, 0.0);
+        feed(&mut relay, &mut office, br#"{"active":[{"session":"chat","turn":"t1","task":"Build it"}]}"#, 5.0);
+        go_quiet(&mut relay);
+        feed(&mut relay, &mut office, br#"{"active":[],"recent":[{"session":"chat","turn":"t1"}]}"#, 10.0);
+        assert_eq!((office.agents[0].state, office.agents[0].turns), (crate::office::State::Working, 1));
+        let finished = br#"{"active":[],"recent":[{"session":"chat","turn":"t1","done":true,"reply":"Built."}]}"#;
+        feed(&mut relay, &mut office, finished, 20.0);
+        assert_eq!(office.agents[0].state, crate::office::State::Done);
+        assert_eq!(office.agents[0].reply.as_deref(), Some("Built."));
     }
 }

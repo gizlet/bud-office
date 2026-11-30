@@ -37,6 +37,13 @@ function saveState(path, sessions) {
     if (path) $(JSON.stringify({ sessions })).writeToFileAtomicallyEncodingError(path, true, $.NSUTF8StringEncoding, null);
 }
 
+// A tail that no longer reaches back to the turn's start keeps what was known
+// about that turn; a tail that starts another turn replaces it.
+function carry(previous, fresh) {
+    if (!previous || !previous.turn || (fresh.turn && fresh.turn !== previous.turn)) return fresh;
+    return Object.assign({}, previous, fresh, { turn: previous.turn });
+}
+
 function rolloutPaths(root, sessions) {
     const found = new Map();
     for (const year of directories(root).filter(name => /^\d{4}$/.test(name)).sort().reverse()) {
@@ -166,7 +173,7 @@ function run(args) {
         const size = fileSize(entry.path);
         if (size !== entry.size) {
             entry.size = size;
-            entry.info = readRollout(entry.path);
+            entry.info = carry(entry.info, readRollout(entry.path));
         }
     }
     saveState(statePath, kept);
