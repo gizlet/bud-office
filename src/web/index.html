@@ -553,7 +553,7 @@ const ORDER = ["waiting", "failed", "working", "done", "unknown", "idle"];
 const compare = (a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || Number(b.unread) - Number(a.unread) || a.since - b.since;
 
 function matches(agent) {
-  if (computerFilter && agent.computer !== computerFilter) return false;
+  if (computerFilter && agent.computer_id !== computerFilter) return false;
   if (!query) return true;
   return [agent.project, agent.computer, agent.kind, agent.prompt, agent.activity, agent.waiting, agent.reply, agent.error]
     .some((value) => value && value.toLowerCase().includes(query));
@@ -605,17 +605,19 @@ function card(agent) {
 function renderBoard(force) {
   if (!force && selecting(document.getElementById("view-board"))) return;
   const agents = state.agents;
-  const names = [...new Set([...state.computers.map((c) => c.name), ...agents.map((a) => a.computer)])];
-  if (computerFilter && !names.includes(computerFilter)) computerFilter = "";
-  const computers = new Set(agents.map((a) => a.computer)).size;
+  const options = new Map([...state.computers.map((c) => [c.id, c.name]), ...agents.map((a) => [a.computer_id, a.computer])]);
+  const named = [...options.values()];
+  const label = (id, name) => (named.filter((other) => other === name).length > 1 ? `${name} · ${id.slice(0, 4)}` : name);
+  if (computerFilter && !options.has(computerFilter)) computerFilter = "";
+  const computers = new Set(agents.map((a) => a.computer_id)).size;
   document.getElementById("boardSummary").textContent = agents.length ? f("summary", { agents: agents.length, computers }) : t("summaryNone");
   const chips = document.getElementById("computerFilter");
-  chips.classList.toggle("hidden", names.length < 2);
-  chips.replaceChildren(...["", ...names].map((name) => el("button", {
+  chips.classList.toggle("hidden", options.size < 2);
+  chips.replaceChildren(...[["", ""], ...options].map(([id, name]) => el("button", {
     type: "button",
-    "aria-pressed": String(name === computerFilter),
-    onclick: () => { computerFilter = name; renderBoard(true); },
-  }, name || t("allComputers"))));
+    "aria-pressed": String(id === computerFilter),
+    onclick: () => { computerFilter = id; renderBoard(true); },
+  }, id ? label(id, name) : t("allComputers"))));
   const board = document.getElementById("board");
   const empty = !agents.length;
   document.getElementById("filters").classList.toggle("hidden", empty);
@@ -650,12 +652,12 @@ document.getElementById("search").addEventListener("input", (event) => {
 
 function renderComputers(force) {
   const box = document.getElementById("computers");
-  const key = JSON.stringify([state.computers, state.agents.map((a) => a.computer), [...openSetup], confirming, Math.floor(state.now / 30)]);
+  const key = JSON.stringify([state.computers, state.agents.map((a) => a.computer_id), [...openSetup], confirming, Math.floor(state.now / 30)]);
   if (!force && (key === computersKey || selecting(box))) return;
   computersKey = key;
   if (!state.computers.length) { box.replaceChildren(el("div", { class: "col-empty" }, t("noComputers"))); return; }
   box.replaceChildren(...state.computers.map((computer) => {
-    const sessions = state.agents.filter((a) => a.computer === computer.name).length;
+    const sessions = state.agents.filter((a) => a.computer_id === computer.id).length;
     const heard = computer.last_seen ? Math.max(0, state.now - computer.last_seen) : null;
     const status = heard === null ? ["wait", t("never")] : [heard < 600 ? "" : "idle", f("heard", { ago: ago(heard) })];
     const sources = computer.magpie ? [t("magpieMode")] : computer.agents.map((a) => (a === "codex" ? "Codex" : "Claude Code"));

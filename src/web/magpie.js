@@ -1,5 +1,10 @@
 ObjC.import('Foundation');
 
+function clip(text, limit) {
+    const characters = Array.from(text);
+    return characters.length > limit ? characters.slice(0, limit).join('') : text;
+}
+
 function directories(path) {
     const names = $.NSFileManager.defaultManager.contentsOfDirectoryAtPathError(path, null);
     return names.isNil() ? [] : ObjC.deepUnwrap(names);
@@ -61,7 +66,7 @@ function readRollout(path) {
                 delete result.task;
             }
             if (entry.type === 'event_msg' && payload.type === 'user_message' && typeof payload.message === 'string') {
-                result.task = payload.message.trim().slice(0, 600);
+                result.task = clip(payload.message.trim(), 600);
             }
             if (entry.type === 'response_item' && payload.type === 'message' && payload.role === 'user') {
                 const task = (payload.content || [])
@@ -70,7 +75,7 @@ function readRollout(path) {
                     .filter(text => text && !/^<(?:environment_context|user_action|system-reminder|subagent_notification)\b/.test(text)
                         && !text.startsWith('# AGENTS.md instructions'))
                     .join('\n');
-                if (task) result.task = task.slice(0, 600);
+                if (task) result.task = clip(task, 600);
             }
         }
         return result;
@@ -90,7 +95,7 @@ function run(args) {
         if (sessions.has(request.session)) continue;
         sessions.add(request.session);
         const agent = request.agent === 'claude' || request.agent === 'claude-code' ? 'claude' : 'codex';
-        const model = typeof request.model === 'string' ? request.model.slice(0, 80) : '';
+        const model = typeof request.model === 'string' ? clip(request.model, 80) : '';
         active.push({ session: request.session, agent, model });
         if (active.length === 64) break;
     }
@@ -106,7 +111,7 @@ function run(args) {
     }
     let body = JSON.stringify({ active });
     if ($(body).lengthOfBytesUsingEncoding($.NSUTF8StringEncoding) > 65536) {
-        for (const request of active) if (request.task) request.task = request.task.slice(0, 160);
+        for (const request of active) if (request.task) request.task = clip(request.task, 160);
         body = JSON.stringify({ active });
     }
     if ($(body).lengthOfBytesUsingEncoding($.NSUTF8StringEncoding) > 65536) {

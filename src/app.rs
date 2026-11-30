@@ -490,6 +490,7 @@ impl App {
                         "id": a.id,
                         "kind": a.kind.label(),
                         "agent": a.kind,
+                        "computer_id": a.computer,
                         "computer": a.computer_name,
                         "project": a.project,
                         "state": format!("{:?}", a.state).to_lowercase(),
