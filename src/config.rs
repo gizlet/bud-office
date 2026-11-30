@@ -63,12 +63,13 @@ pub struct Computer {
 #[serde(default)]
 pub struct Settings {
     pub scene: String,
+    #[serde(deserialize_with = "deserialize_music")]
     pub music: String,
     /// 0 to 100.
     pub music_volume: u8,
     /// 0 to 100.
     pub sfx_volume: u8,
-    /// Whether characters say "I'm done" and "Are you there?".
+    /// Whether characters play recorded voice cues for approvals and completion.
     pub voice: bool,
     /// Minutes without events before a busy agent shows as unknown.
     pub stale_minutes: u32,
@@ -78,13 +79,18 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             scene: "office".into(),
-            music: "box-canon".into(),
+            music: crate::catalog::DEFAULT_MUSIC.into(),
             music_volume: 45,
             sfx_volume: 80,
             voice: true,
             stale_minutes: 10,
         }
     }
+}
+
+fn deserialize_music<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let id = String::deserialize(deserializer)?;
+    Ok(crate::catalog::MUSIC[crate::catalog::track_index(&id)].id.into())
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -164,6 +170,21 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loads_old_music_settings_and_preserves_valid_choices() {
+        for (saved, expected) in [
+            ("box-canon", crate::catalog::DEFAULT_MUSIC),
+            ("box-minuet", crate::catalog::DEFAULT_MUSIC),
+            ("box-joy", crate::catalog::DEFAULT_MUSIC),
+            ("off", "off"),
+            ("martini-sunset", "martini-sunset"),
+            ("shuffle", "shuffle"),
+        ] {
+            let config: Config = serde_json::from_value(serde_json::json!({ "settings": { "music": saved } })).unwrap();
+            assert_eq!(config.settings.music, expected);
+        }
+    }
 
     #[test]
     fn round_trips_and_survives_a_damaged_file() {

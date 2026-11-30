@@ -1,15 +1,11 @@
 //! Sound effects and background music. A device without audio stays silent.
 //!
-//! Effects are the WAV files `sfx/generate.py` synthesizes. Characters'
-//! voices are one recording played at each character's own pitch. Music is a
-//! bundled CC0 recording streamed from `assets/music`, or a music box piece
-//! rendered at start-up in the background; it ducks under voices.
+//! Short effects are loaded from bundled Ogg Vorbis files. Music streams
+//! from disk and ducks under important cues.
 
 use crate::catalog::{Source, MUSIC};
-use crate::musicbox;
-use raylib_sys::{self as ffi, Music, Sound, Wave};
+use raylib_sys::{self as ffi, Music, Sound};
 use std::ffi::CString;
-use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sfx {
@@ -20,7 +16,8 @@ pub enum Sfx {
     Typing,
     Spawn,
     Done,
-    DoneVoice,
+    DoneVoiceA,
+    DoneVoiceB,
     NeedYou,
     NeedYouVoice,
     Failed,
@@ -29,7 +26,7 @@ pub enum Sfx {
     Yawn,
 }
 
-const FILES: [(Sfx, &str, usize); 14] = [
+const FILES: [(Sfx, &str, usize); 15] = [
     (Sfx::Move, "ui-move", 2),
     (Sfx::Select, "ui-select", 2),
     (Sfx::Back, "ui-back", 2),
@@ -37,9 +34,10 @@ const FILES: [(Sfx, &str, usize); 14] = [
     (Sfx::Typing, "typing", 2),
     (Sfx::Spawn, "subagent-spawn", 2),
     (Sfx::Done, "task-done", 2),
-    (Sfx::DoneVoice, "task-done-voice-high", 3),
+    (Sfx::DoneVoiceA, "task-done-voice-a", 2),
+    (Sfx::DoneVoiceB, "task-done-voice-b", 2),
     (Sfx::NeedYou, "need-you", 2),
-    (Sfx::NeedYouVoice, "need-you-voice", 3),
+    (Sfx::NeedYouVoice, "need-you-voice", 2),
     (Sfx::Failed, "turn-failed", 2),
     (Sfx::Unknown, "status-unknown", 2),
     (Sfx::Paired, "paired", 1),
@@ -53,12 +51,6 @@ pub fn assets_dir() -> std::path::PathBuf {
     std::env::var_os("BUD_OFFICE_ASSETS").map(Into::into).unwrap_or_else(|| "assets".into())
 }
 
-enum Playing {
-    Nothing,
-    Stream(Music),
-    Box(usize),
-}
-
 pub struct Audio {
     on: bool,
     sounds: Vec<(Sfx, Vec<Sound>)>,
@@ -68,18 +60,14 @@ pub struct Audio {
     duck: f32,
     duck_until: f64,
     last_typing: f64,
-    rendered: Arc<Mutex<Vec<Option<Vec<i16>>>>>,
-    boxes: Vec<Option<Sound>>,
     track: usize,
-    playing: Playing,
-    /// Seconds to wait before the music box plays its piece again.
+    playing: Option<Music>,
     gap: f64,
     shuffle_seed: u64,
 }
 
 impl Audio {
     pub fn new(on: bool) -> Audio {
-        let rendered = Arc::new(Mutex::new(vec![None, None, None]));
         let mut audio = Audio {
             on,
             sounds: Vec::new(),
@@ -89,10 +77,8 @@ impl Audio {
             duck: 1.0,
             duck_until: 0.0,
             last_typing: f64::NEG_INFINITY,
-            rendered: rendered.clone(),
-            boxes: vec![None, None, None],
             track: 0,
-            playing: Playing::Nothing,
+            playing: None,
             gap: 0.0,
             shuffle_seed: 0x2545F4914F6CDD1D,
         };
@@ -101,10 +87,10 @@ impl Audio {
         }
         let dir = assets_dir().join("sfx");
         for (sfx, name, voices) in FILES {
-            let path = CString::new(dir.join(format!("{name}.wav")).to_string_lossy().as_bytes()).unwrap();
+            let path = CString::new(dir.join(format!("{name}.ogg")).to_string_lossy().as_bytes()).unwrap();
             let first = unsafe { ffi::LoadSound(path.as_ptr()) };
             if first.frameCount == 0 {
-                eprintln!("bud-office: missing sound {name}.wav");
+                eprintln!("bud-office: could not load sound {name}.ogg");
                 continue;
             }
             let mut set = vec![first];
@@ -113,17 +99,10 @@ impl Audio {
             }
             audio.sounds.push((sfx, set));
         }
-        let _ = std::thread::Builder::new().name("musicbox".into()).spawn(move || {
-            for i in 0..3 {
-                let samples = musicbox::render(&musicbox::piece(i));
-                rendered.lock().unwrap()[i] = Some(samples);
-            }
-        });
         audio
     }
 
-    /// Plays an effect; `pitch` 1 is as recorded.
-    pub fn play(&mut self, sfx: Sfx, pitch: f32, volume: f32, now: f64) {
+    pub fn play(&mut self, sfx: Sfx, volume: f32, now: f64) {
         if !self.on || self.sfx_volume <= 0.0 {
             return;
         }
@@ -133,31 +112,34 @@ impl Audio {
             }
             self.last_typing = now;
         }
-        if matches!(sfx, Sfx::DoneVoice | Sfx::NeedYouVoice | Sfx::Done | Sfx::NeedYou | Sfx::Failed | Sfx::Paired) {
-            self.duck_until = now + 1.8;
-        }
         let Some((_, set)) = self.sounds.iter().find(|(s, _)| *s == sfx) else { return };
         self.next = self.next.wrapping_add(1);
         let sound = set[self.next % set.len()];
+        if matches!(
+            sfx,
+            Sfx::DoneVoiceA
+                | Sfx::DoneVoiceB
+                | Sfx::Done
+                | Sfx::NeedYou
+                | Sfx::NeedYouVoice
+                | Sfx::Failed
+                | Sfx::Paired
+        ) {
+            let duration = f64::from(sound.frameCount) / f64::from(sound.stream.sampleRate);
+            self.duck_until = self.duck_until.max(now + duration);
+        }
         unsafe {
-            ffi::SetSoundPitch(sound, pitch);
             ffi::SetSoundVolume(sound, (volume * self.sfx_volume).clamp(0.0, 1.0));
             ffi::PlaySound(sound);
         }
     }
 
     fn stop_music(&mut self) {
-        match std::mem::replace(&mut self.playing, Playing::Nothing) {
-            Playing::Stream(music) => unsafe {
+        if let Some(music) = self.playing.take() {
+            unsafe {
                 ffi::StopMusicStream(music);
                 ffi::UnloadMusicStream(music);
-            },
-            Playing::Box(i) => {
-                if let Some(sound) = self.boxes[i] {
-                    unsafe { ffi::StopSound(sound) };
-                }
             }
-            Playing::Nothing => {}
         }
     }
 
@@ -170,7 +152,7 @@ impl Audio {
 
     /// Chooses the track (an index into `MUSIC`); playing starts in `update`.
     pub fn set_track(&mut self, track: usize) {
-        if track == self.track && !matches!(self.playing, Playing::Nothing) {
+        if track == self.track && self.playing.is_some() {
             return;
         }
         self.stop_music();
@@ -178,39 +160,19 @@ impl Audio {
         self.gap = 0.0;
     }
 
-    fn start(&mut self, source: Source, looping: bool) -> bool {
-        match source {
-            Source::File(name) => {
-                let path = CString::new(assets_dir().join("music").join(name).to_string_lossy().as_bytes()).unwrap();
-                let mut music = unsafe { ffi::LoadMusicStream(path.as_ptr()) };
-                if music.frameCount == 0 {
-                    return false;
-                }
-                music.looping = looping;
-                unsafe { ffi::PlayMusicStream(music) };
-                self.playing = Playing::Stream(music);
-                true
-            }
-            Source::MusicBox(i) => {
-                if self.boxes[i].is_none() {
-                    let Some(mut samples) = self.rendered.lock().unwrap()[i].take() else { return false };
-                    let wave = Wave {
-                        frameCount: samples.len() as u32,
-                        sampleRate: musicbox::RATE,
-                        sampleSize: 16,
-                        channels: 1,
-                        data: samples.as_mut_ptr() as _,
-                    };
-                    // raylib copies the samples into its own buffer.
-                    self.boxes[i] = Some(unsafe { ffi::LoadSoundFromWave(wave) });
-                }
-                let sound = self.boxes[i].unwrap();
-                unsafe { ffi::PlaySound(sound) };
-                self.playing = Playing::Box(i);
-                true
-            }
-            Source::Silence | Source::Shuffle => false,
+    fn start(&mut self, name: &str, looping: bool, volume: f32) -> bool {
+        let path = CString::new(assets_dir().join("music").join(name).to_string_lossy().as_bytes()).unwrap();
+        let mut music = unsafe { ffi::LoadMusicStream(path.as_ptr()) };
+        if music.frameCount == 0 {
+            return false;
         }
+        music.looping = looping;
+        unsafe {
+            ffi::SetMusicVolume(music, volume);
+            ffi::PlayMusicStream(music);
+        }
+        self.playing = Some(music);
+        true
     }
 
     /// Keeps the music going and sets its volume; call once a frame.
@@ -219,47 +181,34 @@ impl Audio {
             return;
         }
         let target = if now < self.duck_until { 0.3 } else { 1.0 };
-        self.duck += (target - self.duck) * (dt * 4.0).min(1.0);
+        self.duck += (target - self.duck) * (dt * 8.0).min(1.0);
         let volume = (self.music_volume * self.duck).clamp(0.0, 1.0);
-        let source = MUSIC[self.track].source;
-        let shuffle = source == Source::Shuffle;
-        match self.playing {
-            Playing::Stream(music) => unsafe {
+        if let Some(music) = self.playing {
+            unsafe {
                 ffi::UpdateMusicStream(music);
                 ffi::SetMusicVolume(music, volume);
                 if !ffi::IsMusicStreamPlaying(music) {
                     self.stop_music();
                     self.gap = 1.5;
                 }
-            },
-            Playing::Box(i) => {
-                let sound = self.boxes[i].unwrap();
-                unsafe { ffi::SetSoundVolume(sound, volume) };
-                if !unsafe { ffi::IsSoundPlaying(sound) } {
-                    self.playing = Playing::Nothing;
-                    self.gap = 3.0;
-                }
             }
-            Playing::Nothing => {
-                if source == Source::Silence {
-                    return;
-                }
-                self.gap -= dt as f64;
-                if self.gap > 0.0 {
-                    return;
-                }
-                let choice = if shuffle {
-                    let playable: Vec<usize> = (0..MUSIC.len())
-                        .filter(|i| matches!(MUSIC[*i].source, Source::File(_) | Source::MusicBox(_)))
-                        .collect();
-                    MUSIC[playable[(self.random() % playable.len() as u64) as usize]].source
-                } else {
-                    source
-                };
-                if !self.start(choice, !shuffle) {
-                    // Not rendered yet, or the file is missing: try again soon.
-                    self.gap = 1.0;
-                }
+            return;
+        }
+        self.gap -= dt as f64;
+        if self.gap > 0.0 {
+            return;
+        }
+        let source = MUSIC[self.track].source;
+        let shuffle = source == Source::Shuffle;
+        let choice = if shuffle {
+            let playable: Vec<_> = MUSIC.iter().filter(|track| matches!(track.source, Source::File(_))).collect();
+            playable[(self.random() % playable.len() as u64) as usize].source
+        } else {
+            source
+        };
+        if let Source::File(name) = choice {
+            if !self.start(name, !shuffle, volume) {
+                self.gap = 1.0;
             }
         }
     }

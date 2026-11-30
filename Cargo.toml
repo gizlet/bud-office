@@ -1,7 +1,7 @@
 [package]
 name = "bud-office"
 description = "Bud Office · 牛马办公室: a pixel office on a Gizlet handheld that shows what your AI coding agents are doing."
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 rust-version = "1.88"

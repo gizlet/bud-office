@@ -4,7 +4,7 @@ Bud Office turns your handheld into a little pixel office. Every Codex or Claude
 
 - **Working:** the character types away, and now and then says what it is doing, like "Running cargo test".
 - **Needs you:** a yellow "!" bounces and a knock plays when an agent asks for approval. Press X for everything waiting on you.
-- **Done:** the character jumps up, cheers "All done!" in its own voice and a chime plays.
+- **Done:** the character jumps up, a chime plays, and an optional voice says "Completed."
 - **Failed or quiet:** a little rain cloud, or a "?" when no news has come for a while.
 
 Press A on a desk to read the task, the latest command and the reply.
@@ -17,6 +17,6 @@ The handheld only shows what your agents report; it never controls them. Approva
 
 ## Make it yours
 
-Switch between rooms with Y, pick music with L and R (CC0 piano recordings and music-box tunes made by the app), and set the volume, voices and more under START.
+Switch between rooms with Y, pick a bundled jazz, piano or ambient track with L and R, and adjust the volume and voice cues under START.
 
-Characters, furniture and rooms were made for Bud Office. Fonts: Lato (OFL) and Droid Sans Fallback (Apache 2.0). Music: Kimiko Ishizaka's Open Goldberg Variations and the FreePD library, both CC0.
+Characters, furniture and rooms were made for Bud Office. Fonts are Lato (OFL) and Droid Sans Fallback (Apache 2.0). The bundled music and sound effects use CC0 assets. See the in-app credits for the artists.
