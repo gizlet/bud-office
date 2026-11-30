@@ -7,6 +7,12 @@ set -eu
 dir="$HOME/.bud-office"
 mkdir -p "$dir"
 chmod 700 "$dir"
+plist="$HOME/Library/LaunchAgents/io.gizlet.bud-office.magpie.plist"
+domain="gui/$(id -u)"
+if [ -f "$plist" ]; then
+	launchctl bootout "$domain/io.gizlet.bud-office.magpie" 2>/dev/null || :
+	rm -f "$plist"
+fi
 cat >"$dir/config" <<'BUD_OFFICE_EOF'
 BUD_HOSTS='{{HOSTS}}'
 BUD_PORT={{PORT}}
@@ -32,6 +38,39 @@ fi
 if [ "{{CLAUDE}}" = 1 ]; then
 	claude_home=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 	merge "$claude_home/settings.json" add claude "/bin/sh \"$dir/hook.sh\" claude" {{CLAUDE_EVENTS}} -- SessionEnd
+fi
+
+if [ "{{MAGPIE}}" = 1 ]; then
+	codex_home=${CODEX_HOME:-$HOME/.codex}
+	claude_home=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+	for file in "$codex_home/hooks.json" "$claude_home/settings.json"; do
+		if [ -f "$file" ]; then
+			merge "$file" remove any none
+		fi
+	done
+	cat >"$dir/magpie.sh" <<'BUD_MAGPIE_SH'
+{{MAGPIE_SH}}
+BUD_MAGPIE_SH
+	cat >"$dir/magpie.js" <<'BUD_MAGPIE_JS'
+{{MAGPIE_JS}}
+BUD_MAGPIE_JS
+	mkdir -p "$(dirname "$plist")"
+	cat >"$plist" <<'BUD_MAGPIE_PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+	<key>Label</key><string>io.gizlet.bud-office.magpie</string>
+	<key>ProgramArguments</key><array>
+		<string>/bin/sh</string><string>-c</string>
+		<string>exec /bin/sh "$HOME/.bud-office/magpie.sh"</string>
+	</array>
+	<key>RunAtLoad</key><true/>
+	<key>StartInterval</key><integer>3</integer>
+</dict></plist>
+BUD_MAGPIE_PLIST
+	launchctl bootstrap "$domain" "$plist"
+	echo "Magpie relay installed. Keep Magpie running on this Mac."
+	exit 0
 fi
 
 if curl -fsS -m 5 -o /dev/null -X POST "http://{{HOST}}:{{PORT}}/v1/hello/{{TOKEN}}"; then

@@ -17,6 +17,7 @@ pub enum Action {
     Arrive,
     /// The user sent a prompt: work begins.
     Prompt(String),
+    Observe(String),
     /// A tool is about to run or has run; `id` names the call when the
     /// agent does.
     Tool {

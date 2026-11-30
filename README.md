@@ -12,9 +12,19 @@ A pixel office for [Gizlet OS](https://github.com/gizlet/os) handhelds such as t
 
 The handheld runs a small web server on port 8787. Start → **Connect computers** shows its address and a six-digit pairing code. On the computer, open the address, enter the code, choose macOS or Windows and the agents, and run the one command the page gives you. That command installs a forwarding hook in `~/.bud-office` and adds it to `~/.codex/hooks.json` and `~/.claude/settings.json`, keeping every other setting; running it again repairs the setup, and the page also gives the command that removes it. In Codex, trust the new hooks once (`/hooks` in the CLI, or Settings → Hooks in the app).
 
-Hooks run in the background and post each event to `http://HANDHELD:8787/v1/hook/AGENT/TOKEN` with a per-computer token, sending at most the first 16 KiB. The handheld turns them into states: working, needs you, done, failed, and status unknown after a quiet spell. It only shows what agents report and never controls them; approvals stay on the computer.
+Hooks run in the background and post each event to `http://HANDHELD:8787/v1/hook/AGENT/TOKEN` with a per-computer token, sending at most 48 KiB. The handheld turns them into working, needs you, done, failed, and status unknown after a quiet spell. Approvals stay on the computer.
+
+If the setup command or existing hooks stop reaching the handheld, open the pairing page at the address currently shown on the handheld and rerun that computer's setup command. The command and the forwarder use the hostname or IP address from the browser first.
 
 Paired computers and settings are kept in `config.json` in the app's save folder (`GIZLET_SAVE_DIR`) on the data partition.
+
+### Task board
+
+After pairing, the same page opens on a task board for every session in the office. Sessions are grouped into **Needs you** (approvals and failures), **Working**, **Done** and **Idle**. Each card shows the session's character and desk, its task, current tool, any approval request, reply or error, and how long it has been in that state. Click a card to show its full text. Filter the board by computer or by text in a project or task. The **Computers** and **Settings** tabs pair computers and change the office's scene, music and sounds.
+
+### Pair a Mac that runs Magpie
+
+Select **Use Magpie on this Mac** on the pairing page and run its setup command on that Mac. The installer replaces this Mac's Bud Office hooks with a background relay that reads `http://127.0.0.1:3425/v1/magpie/concurrency`. Each active session gets one character, which follows later turns in the same session. When a Codex session has a matching local rollout, the relay sends the project name and a short preview of the current user message. Otherwise the details show the Magpie model when available. Select the hook setup for replies and approval alerts.
 
 ## Controls
 
@@ -56,7 +66,7 @@ CI runs the same build on pull requests after a `/ci` comment; changing `version
 
 | Path | Holds |
 | --- | --- |
-| `src/server.rs`, `src/web/` | The web server, the pairing page and the setup and hook scripts it serves |
+| `src/server.rs`, `src/web/` | The web server, the task board and pairing page, and the setup and hook scripts it serves |
 | `src/hooks.rs`, `src/office.rs` | Reading Codex and Claude Code events, and the state of every agent |
 | `src/magpie.rs` | The optional Magpie source for the desktop build |
 | `src/app.rs`, `src/scene.rs`, `src/sprites.rs`, `src/text.rs` | Drawing the office and the panels |

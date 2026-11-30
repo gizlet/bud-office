@@ -45,6 +45,9 @@ struct Session {
     turns: u32,
     tool: String,
     done_turn: String,
+    relay_turn: Option<String>,
+    relay_task: Option<String>,
+    relay_model: Option<String>,
 }
 
 /// Starts polling when `BUD_OFFICE_MAGPIE` is set.
@@ -84,35 +87,85 @@ fn kind_of(agent: &str) -> AgentKind {
 }
 
 fn poll(body: &str, sessions: &mut HashMap<String, Session>) -> Vec<Event> {
-    let Ok(value) = serde_json::from_str::<Value>(body) else { return Vec::new() };
+    active_requests(body.as_bytes()).map(|active| reconcile(active, sessions, COMPUTER, true)).unwrap_or_default()
+}
+
+struct Request {
+    kind: AgentKind,
+    turn: Option<String>,
+    task: Option<String>,
+    project: Option<String>,
+    model: Option<String>,
+}
+
+fn active_requests(body: &[u8]) -> Option<HashMap<String, Request>> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    let mut active = HashMap::new();
+    for request in value.get("active")?.as_array()?.iter().take(64) {
+        let Some(session) = request.get("session").and_then(Value::as_str).filter(|s| !s.is_empty() && s.len() <= 128)
+        else {
+            continue;
+        };
+        let agent = request.get("agent").and_then(Value::as_str).unwrap_or("codex");
+        let text =
+            |key| request.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()).map(clip);
+        active.entry(session.to_owned()).or_insert_with(|| Request {
+            kind: kind_of(agent),
+            turn: text("turn"),
+            task: text("task"),
+            project: text("project"),
+            model: text("model"),
+        });
+    }
+    Some(active)
+}
+
+#[derive(Default)]
+pub struct Relay(HashMap<String, Session>);
+
+impl Relay {
+    pub fn update(&mut self, body: &[u8], computer: &str) -> Option<Vec<Event>> {
+        let active = active_requests(body)?;
+        Some(reconcile(active, &mut self.0, computer, false))
+    }
+}
+
+fn reconcile(
+    active: HashMap<String, Request>,
+    sessions: &mut HashMap<String, Session>,
+    computer: &str,
+    local_rollouts: bool,
+) -> Vec<Event> {
     let now = Instant::now();
     let mut events = Vec::new();
-    let mut active: HashMap<String, AgentKind> = HashMap::new();
-    for request in value.get("active").and_then(Value::as_array).into_iter().flatten() {
-        let Some(session) = request.get("session").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue };
-        let agent = request.get("agent").and_then(Value::as_str).unwrap_or("codex");
-        active.insert(session.to_string(), kind_of(agent));
-    }
-    for (id, kind) in &active {
+    for (id, request) in &active {
         let session = sessions.entry(id.clone()).or_default();
-        session.kind = Some(*kind);
+        session.kind = Some(request.kind);
         session.last_active = Some(now);
     }
     for (id, session) in sessions.iter_mut() {
         let Some(kind) = session.kind else { continue };
-        if !session.looked {
+        if local_rollouts && !session.looked {
             session.looked = true;
             session.rollout = find_rollout(id);
         }
         let event = |action: Action, cwd: Option<String>, turn: &str| Event {
-            computer: COMPUTER.into(),
+            computer: computer.into(),
             agent: kind,
             session: id.clone(),
             cwd,
             turn: Some(turn.to_string()),
             action,
         };
-        let is_active = active.contains_key(id);
+        let request = active.get(id);
+        let is_active = request.is_some();
+        let relay = request.filter(|_| !local_rollouts);
+        let new_relay_turn = relay
+            .and_then(|request| request.turn.as_ref())
+            .is_some_and(|turn| session.relay_turn.as_ref().is_some_and(|previous| previous != turn));
+        if let Some(turn) = relay.and_then(|request| request.turn.as_ref()) {
+            session.relay_turn = Some(turn.clone());
+        }
         if let Some(path) = session.rollout.as_deref() {
             let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
             if size != session.size {
@@ -130,19 +183,40 @@ fn poll(body: &str, sessions: &mut HashMap<String, Session>) -> Vec<Event> {
             && latest.started.as_deref() == Some(session.done_turn.as_str());
         let starting = is_active && !session.working && !resumed;
         let new_turn = latest.started.as_deref().is_some_and(|t| t != session.turn && t != session.done_turn);
-        if starting || (new_turn && is_active) {
+        let began = starting || new_relay_turn || (new_turn && is_active);
+        if began {
             session.working = true;
             session.turns += 1;
             session.turn = latest.started.clone().unwrap_or_else(|| format!("magpie-{}", session.turns));
             session.tool.clear();
-            let cwd = session.rollout.as_deref().and_then(rollout_cwd);
+            let cwd = relay
+                .and_then(|request| request.project.clone())
+                .or_else(|| session.rollout.as_deref().and_then(rollout_cwd));
             if session.turns == 1 {
                 events.push(event(Action::Arrive, cwd.clone(), &session.turn));
             }
-            events.push(event(Action::Prompt(latest.prompt.clone().unwrap_or_default()), cwd, &session.turn));
+            let task = relay.and_then(|request| request.task.clone()).or_else(|| latest.prompt.clone());
+            session.relay_task = task.clone();
+            events.push(event(Action::Prompt(task.unwrap_or_default()), cwd, &session.turn));
         }
         if !session.working {
             continue;
+        }
+        if let Some(request) = relay {
+            if let Some(task) = request.task.as_ref().filter(|task| session.relay_task.as_ref() != Some(*task)) {
+                session.relay_task = Some(task.clone());
+                events.push(event(Action::Prompt(task.clone()), request.project.clone(), &session.turn));
+            }
+            if let Some(model) =
+                request.model.as_ref().filter(|model| began || session.relay_model.as_ref() != Some(*model))
+            {
+                session.relay_model = Some(model.clone());
+                events.push(event(
+                    Action::Observe(format!("Magpie · {model}")),
+                    request.project.clone(),
+                    &session.turn,
+                ));
+            }
         }
         if let Some((call, name, summary)) = &latest.tool {
             if *call != session.tool {
@@ -347,5 +421,43 @@ mod tests {
         let events = poll(r#"{"active":[]}"#, &mut sessions);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].action, Action::Done(None));
+    }
+
+    #[test]
+    fn relay_namespaces_sessions_and_ignores_invalid_snapshots() {
+        let mut relay = Relay::default();
+        let active = br#"{"active":[{"agent":"codex","session":"shared-session"}]}"#;
+        let events = relay.update(active, "macbook").unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(events.iter().all(|event| event.computer == "macbook"));
+        assert!(relay.update(br#"{"error":"offline"}"#, "macbook").is_none());
+        assert!(relay.update(active, "macbook").unwrap().is_empty());
+        relay.0.get_mut("shared-session").unwrap().last_active = Some(Instant::now() - QUIET * 2);
+        assert_eq!(relay.update(br#"{"active":[]}"#, "macbook").unwrap()[0].action, Action::Done(None));
+    }
+
+    #[test]
+    fn relay_updates_the_same_character_when_the_next_turn_arrives() {
+        let mut relay = Relay::default();
+        let mut office = crate::office::Office::default();
+        let mut send = |body: &[u8], time| {
+            for event in relay.update(body, "macbook").unwrap() {
+                office.apply(event, "MacBook", time);
+            }
+            let agent = &office.agents[0];
+            (office.agents.len(), agent.id, agent.turns, agent.prompt.clone())
+        };
+        assert_eq!(send(br#"{"active":[{"session":"chat"}]}"#, 0.0), (1, 1, 1, None));
+        assert_eq!(
+            send(br#"{"active":[{"session":"chat","turn":"t1","task":"First task"}]}"#, 1.0),
+            (1, 1, 1, Some("First task".into()))
+        );
+        assert_eq!(
+            send(
+                br#"{"active":[{"session":"chat","turn":"t2","task":"Follow-up"},{"session":"chat","turn":"t2"}]}"#,
+                2.0
+            ),
+            (1, 1, 2, Some("Follow-up".into()))
+        );
     }
 }

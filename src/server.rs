@@ -3,12 +3,14 @@
 //! | Path | For |
 //! | --- | --- |
 //! | `GET /` | The pairing page |
+//! | `GET /chars/NN.png` | A character's picture for the page |
 //! | `POST /api/login` | The pairing code, answered with a session cookie |
 //! | `GET /api/state`, `POST /api/computers`, `DELETE /api/computers/ID`, `PUT /api/settings` | The page, signed in |
 //! | `GET /i/TOKEN.sh`, `GET /i/TOKEN.ps1` | A computer's setup script |
 //! | `GET /uninstall.sh`, `GET /uninstall.ps1` | Removing Bud Office from a computer |
 //! | `POST /v1/hook/AGENT/TOKEN` | One hook event from a paired computer |
-//! | `POST /v1/hello/TOKEN` | A computer finished its setup |
+//! | `POST /v1/hello/TOKEN` | A computer finished its hook setup |
+//! | `POST /v1/magpie/TOKEN` | Active sessions from a paired Magpie relay |
 //!
 //! Requests that change something must carry `X-Bud-Office: 1`, which a page
 //! on another site cannot send without the browser asking first, and the
@@ -20,6 +22,7 @@ use crate::hooks::{self, Event};
 use crate::scripts::{self, Address};
 use crate::{catalog, jsonish, secret};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -27,6 +30,20 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PAGE: &str = include_str!("web/index.html");
+const CHARS: [&[u8]; crate::sprites::COUNT] = [
+    include_bytes!("../assets/chars/00.png"),
+    include_bytes!("../assets/chars/01.png"),
+    include_bytes!("../assets/chars/02.png"),
+    include_bytes!("../assets/chars/03.png"),
+    include_bytes!("../assets/chars/04.png"),
+    include_bytes!("../assets/chars/05.png"),
+    include_bytes!("../assets/chars/06.png"),
+    include_bytes!("../assets/chars/07.png"),
+    include_bytes!("../assets/chars/08.png"),
+    include_bytes!("../assets/chars/09.png"),
+    include_bytes!("../assets/chars/10.png"),
+    include_bytes!("../assets/chars/11.png"),
+];
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_BODY: usize = 64 * 1024;
 const MAX_CONNECTIONS: usize = 24;
@@ -53,6 +70,7 @@ pub struct Shared {
     /// The page changed the settings; the office applies them.
     pub settings_changed: bool,
     last_seen_saved: Instant,
+    magpie_relays: HashMap<String, crate::magpie::Relay>,
 }
 
 pub type SharedRef = Arc<Mutex<Shared>>;
@@ -71,6 +89,7 @@ impl Shared {
             address,
             settings_changed: false,
             last_seen_saved: Instant::now(),
+            magpie_relays: HashMap::new(),
         }
     }
 
@@ -115,12 +134,13 @@ struct Response {
     status: u16,
     content_type: &'static str,
     body: Vec<u8>,
+    cache: &'static str,
     extra: Vec<(&'static str, String)>,
 }
 
 impl Response {
     fn new(status: u16, content_type: &'static str, body: impl Into<Vec<u8>>) -> Response {
-        Response { status, content_type, body: body.into(), extra: Vec::new() }
+        Response { status, content_type, body: body.into(), cache: "no-store", extra: Vec::new() }
     }
 
     fn json(status: u16, value: Value) -> Response {
@@ -204,11 +224,12 @@ fn serve(mut stream: TcpStream, shared: &SharedRef, store: &Store) {
         Err(status) => Response::error(status, reason(status)),
     };
     let mut head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: {}\r\nX-Content-Type-Options: nosniff\r\n",
         response.status,
         reason(response.status),
         response.content_type,
-        response.body.len()
+        response.body.len(),
+        response.cache
     );
     for (name, value) in &response.extra {
         head.push_str(&format!("{name}: {value}\r\n"));
@@ -271,14 +292,16 @@ fn route(request: &Request, shared: &SharedRef, store: &Store) -> Response {
     let parts: Vec<&str> = path.split('/').skip(1).collect();
     match (request.method.as_str(), parts.as_slice()) {
         ("GET", [""]) => Response::new(200, "text/html; charset=utf-8", PAGE),
+        ("GET", ["chars", file]) => character(file),
         ("GET", ["uninstall.sh"]) => {
             Response::new(200, "text/x-shellscript; charset=utf-8", scripts::uninstall(Platform::Macos))
         }
         ("GET", ["uninstall.ps1"]) => {
             Response::new(200, "text/plain; charset=utf-8", scripts::uninstall(Platform::Windows))
         }
-        ("GET", ["i", file]) => setup_script(file, shared),
+        ("GET", ["i", file]) => setup_script(file, request.header("host"), shared),
         ("POST", ["v1", "hook", agent, token]) => hook(agent, token, &request.body, shared, store),
+        ("POST", ["v1", "magpie", token]) => magpie_snapshot(token, &request.body, shared, store),
         ("POST", ["v1", "hello", token]) => hello(token, shared, store),
         ("POST", ["api", "login"]) => login(request, shared),
         (_, ["api", ..]) => {
@@ -296,7 +319,7 @@ fn route(request: &Request, shared: &SharedRef, store: &Store) -> Response {
     }
 }
 
-fn setup_script(file: &str, shared: &SharedRef) -> Response {
+fn setup_script(file: &str, authority: Option<&str>, shared: &SharedRef) -> Response {
     let guard = shared.lock().unwrap();
     let (token, platform) = match file.rsplit_once('.') {
         Some((token, "sh")) => (token, Platform::Macos),
@@ -306,9 +329,24 @@ fn setup_script(file: &str, shared: &SharedRef) -> Response {
     let Some(computer) = guard.config.computer_by_token(token).filter(|c| c.platform == platform) else {
         return Response::error(404, "this setup link is no longer valid; make a new one on the pairing page");
     };
-    match scripts::install(computer, &guard.address) {
+    match scripts::install(computer, &guard.address.for_browser(authority)) {
         Some(script) => Response::new(200, "text/plain; charset=utf-8", script),
         None => Response::error(409, "the handheld has no network address yet"),
+    }
+}
+
+fn character(file: &str) -> Response {
+    let index = file
+        .strip_suffix(".png")
+        .filter(|number| number.len() == 2 && number.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|number| number.parse::<usize>().ok());
+    match index.and_then(|index| CHARS.get(index)) {
+        Some(bytes) => {
+            let mut response = Response::new(200, "image/png", *bytes);
+            response.cache = "public, max-age=604800";
+            response
+        }
+        None => Response::error(404, "not found"),
     }
 }
 
@@ -347,6 +385,21 @@ fn hello(token: &str, shared: &SharedRef, store: &Store) -> Response {
     let mut guard = shared.lock().unwrap();
     let Some(computer) = seen(&mut guard, token, store) else { return Response::error(401, "unknown token") };
     guard.hellos.push(computer.id);
+    Response::empty()
+}
+
+fn magpie_snapshot(token: &str, body: &[u8], shared: &SharedRef, store: &Store) -> Response {
+    let mut guard = shared.lock().unwrap();
+    let Some(computer) = guard.config.computer_by_token(token).filter(|computer| computer.magpie) else {
+        return Response::error(401, "unknown Magpie token");
+    };
+    let computer = computer.id.clone();
+    let Some(events) = guard.magpie_relays.entry(computer.clone()).or_default().update(body, &computer) else {
+        return Response::error(400, "invalid Magpie snapshot");
+    };
+    seen(&mut guard, token, store);
+    let slots = 512usize.saturating_sub(guard.inbox.len());
+    guard.inbox.extend(events.into_iter().take(slots));
     Response::empty()
 }
 
@@ -395,6 +448,7 @@ fn computer_json(computer: &Computer, address: &Address) -> Value {
         "name": computer.name,
         "platform": computer.platform,
         "agents": computer.agents,
+        "magpie": computer.magpie,
         "created": computer.created,
         "last_seen": computer.last_seen,
         "command": scripts::command(computer, address),
@@ -402,13 +456,14 @@ fn computer_json(computer: &Computer, address: &Address) -> Value {
     })
 }
 
-fn state(guard: &Shared) -> Value {
+fn state(guard: &Shared, setup_address: &Address) -> Value {
     let choices = |list: &[catalog::Choice]| -> Vec<Value> {
         list.iter().map(|c| json!({ "id": c.id, "zh": c.zh, "en": c.en })).collect()
     };
     json!({
+        "now": now_unix(),
         "address": { "hosts": guard.address.hosts, "port": guard.address.port },
-        "computers": guard.config.computers.iter().map(|c| computer_json(c, &guard.address)).collect::<Vec<_>>(),
+        "computers": guard.config.computers.iter().map(|c| computer_json(c, setup_address)).collect::<Vec<_>>(),
         "settings": guard.config.settings,
         "agents": guard.agents,
         "scenes": choices(&catalog::SCENES),
@@ -419,8 +474,9 @@ fn state(guard: &Shared) -> Value {
 fn api(request: &Request, parts: &[&str], shared: &SharedRef, store: &Store) -> Response {
     let body = || serde_json::from_slice::<Value>(&request.body).unwrap_or(Value::Null);
     let mut guard = shared.lock().unwrap();
+    let setup_address = || guard.address.for_browser(request.header("host"));
     match (request.method.as_str(), parts) {
-        ("GET", ["state"]) => Response::json(200, state(&guard)),
+        ("GET", ["state"]) => Response::json(200, state(&guard, &setup_address())),
         ("POST", ["logout"]) => {
             if let Some(token) = request.cookie("bud") {
                 guard.sessions.retain(|(s, _)| !secret::same(s, token));
@@ -441,7 +497,11 @@ fn api(request: &Request, parts: &[&str], shared: &SharedRef, store: &Store) -> 
                 .map(|list| list.iter().filter_map(|a| a.as_str().and_then(AgentKind::from_path)).collect())
                 .unwrap_or_default();
             agents.dedup();
-            if agents.is_empty() {
+            let magpie = body.get("magpie").and_then(Value::as_bool).unwrap_or(false);
+            if magpie && (platform != Platform::Macos || !agents.is_empty()) {
+                return Response::error(400, "Magpie mode requires macOS and no hooks");
+            }
+            if !magpie && agents.is_empty() {
                 return Response::error(400, "choose at least one agent");
             }
             if guard.config.computers.len() >= MAX_COMPUTERS {
@@ -453,15 +513,17 @@ fn api(request: &Request, parts: &[&str], shared: &SharedRef, store: &Store) -> 
                 platform,
                 token: secret::token(),
                 agents,
+                magpie,
                 created: now_unix(),
                 last_seen: None,
             };
+            let setup_address = setup_address();
             guard.config.computers.push(computer.clone());
             if let Err(error) = store.save(&guard.config) {
                 guard.config.computers.pop();
                 return Response::error(500, &format!("could not save: {error}"));
             }
-            Response::json(200, computer_json(&computer, &guard.address))
+            Response::json(200, computer_json(&computer, &setup_address))
         }
         ("DELETE", ["computers", id]) => {
             let Some(index) = guard.config.computers.iter().position(|c| c.id == *id) else {
@@ -474,6 +536,7 @@ fn api(request: &Request, parts: &[&str], shared: &SharedRef, store: &Store) -> 
                 guard.config.computers.insert(index, removed);
                 return Response::error(500, &format!("could not save: {error}"));
             }
+            guard.magpie_relays.remove(*id);
             Response::json(200, json!({ "ok": true }))
         }
         ("PUT", ["settings"]) => {
@@ -540,7 +603,7 @@ mod tests {
     fn pairs_a_computer_and_takes_its_events() {
         let (shared, store) = setup();
         let cookie = sign_in(&shared, &store);
-        let page = [("cookie", cookie.as_str()), ("x-bud-office", "1")];
+        let page = [("cookie", cookie.as_str()), ("x-bud-office", "1"), ("host", "r36s.tailnet.test:8787")];
         let created = route(
             &request(
                 "POST",
@@ -554,11 +617,11 @@ mod tests {
         assert_eq!(created.status, 200);
         let computer: Value = serde_json::from_slice(&created.body).unwrap();
         let token = shared.lock().unwrap().config.computers[0].token.clone();
-        assert!(computer["command"].as_str().unwrap().contains(&token));
+        assert!(computer["command"].as_str().unwrap().contains(&format!("r36s.tailnet.test:8787/i/{token}.sh")));
 
-        let script = route(&request("GET", &format!("/i/{token}.sh"), "", &[]), &shared, &store);
+        let script = route(&request("GET", &format!("/i/{token}.sh"), "", &page), &shared, &store);
         assert_eq!(script.status, 200);
-        assert!(String::from_utf8(script.body).unwrap().contains("BUD_TOKEN="));
+        assert!(String::from_utf8(script.body).unwrap().contains("BUD_HOSTS='r36s.tailnet.test 10.0.0.5"));
         assert_eq!(route(&request("GET", &format!("/i/{token}.ps1"), "", &[]), &shared, &store).status, 404);
 
         let event = r#"{"session_id":"s","cwd":"/w/os","hook_event_name":"UserPromptSubmit","prompt":"hi"}"#;
@@ -569,6 +632,30 @@ mod tests {
         let guard = shared.lock().unwrap();
         assert_eq!(guard.inbox.len(), 1);
         assert!(guard.config.computers[0].last_seen.is_some());
+    }
+
+    #[test]
+    fn takes_magpie_snapshots_only_from_a_paired_relay() {
+        let (shared, store) = setup();
+        let cookie = sign_in(&shared, &store);
+        let page = [("cookie", cookie.as_str()), ("x-bud-office", "1")];
+        let create = |body| route(&request("POST", "/api/computers", body, &page), &shared, &store);
+        assert_eq!(create(r#"{"platform":"windows","magpie":true}"#).status, 400);
+        assert_eq!(create(r#"{"platform":"macos","magpie":true,"agents":["codex"]}"#).status, 400);
+        assert_eq!(create(r#"{"platform":"macos","magpie":true}"#).status, 200);
+
+        let computer = shared.lock().unwrap().config.computers[0].clone();
+        let path = format!("/v1/magpie/{}", computer.token);
+        let post = |path, body| route(&request("POST", path, body, &[]), &shared, &store);
+        assert_eq!(post("/v1/magpie/invalid", r#"{"active":[]}"#).status, 401);
+        assert_eq!(post(&path, r#"{"invalid":[]}"#).status, 400);
+        let snapshot = r#"{"active":[{"session":"s","agent":"codex"}]}"#;
+        assert_eq!(post(&path, snapshot).status, 204);
+        assert_eq!(post(&path, snapshot).status, 204);
+        let guard = shared.lock().unwrap();
+        assert!(guard.config.computers[0].last_seen.is_some());
+        assert_eq!(guard.inbox.len(), 2);
+        assert!(guard.inbox.iter().all(|event| event.computer == computer.id && event.session == "s"));
     }
 
     #[test]
@@ -588,6 +675,18 @@ mod tests {
         let guard = shared.lock().unwrap();
         assert_eq!((guard.config.settings.scene.as_str(), guard.config.settings.music_volume), ("cafe", 100));
         assert!(guard.settings_changed);
+    }
+
+    #[test]
+    fn serves_only_the_known_characters() {
+        let (shared, store) = setup();
+        let get = |path: &str| route(&request("GET", path, "", &[]), &shared, &store);
+        let sprite = get("/chars/11.png");
+        assert_eq!((sprite.status, sprite.content_type), (200, "image/png"));
+        assert!(sprite.body.starts_with(b"\x89PNG"));
+        for path in ["/chars/12.png", "/chars/3.png", "/chars/..png", "/chars/00.png.png", "/chars/00"] {
+            assert_eq!(get(path).status, 404, "{path}");
+        }
     }
 
     #[test]

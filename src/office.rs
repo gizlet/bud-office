@@ -276,6 +276,7 @@ impl Office {
                     agent.prompt = Some(prompt);
                 }
             }
+            Action::Observe(activity) => agent.activity = Some(activity),
             Action::Tool { name, summary, after, id: call_id } => {
                 // A late tool event of a finished turn changes nothing.
                 let late = finished_this_turn || (event.turn.is_none() && now - agent.finished_at < 2.0);

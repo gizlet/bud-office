@@ -18,6 +18,8 @@ const HOOK_SH: &str = include_str!("web/hook.sh");
 const HOOK_PS1: &str = include_str!("web/hook.ps1");
 const MERGE_JS: &str = include_str!("web/merge.js");
 const MERGE_PS1: &str = include_str!("web/merge.ps1");
+const MAGPIE_SH: &str = include_str!("web/magpie.sh");
+const MAGPIE_JS: &str = include_str!("web/magpie.js");
 
 /// Where computers reach the handheld: its address first, then its name.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,6 +32,20 @@ impl Address {
     /// The host to show in commands: the IP address when known.
     pub fn primary(&self) -> &str {
         self.hosts.first().map(String::as_str).unwrap_or("gizlet.local")
+    }
+
+    pub fn for_browser(&self, authority: Option<&str>) -> Address {
+        let Some(authority) = authority else { return self.clone() };
+        let (host, port) = match authority.split_once(':') {
+            Some((host, port)) => (host, port.parse::<u16>().ok()),
+            None => (authority, Some(80)),
+        };
+        let Some(port) = port.filter(|port| *port > 0 && valid_host(host)) else { return self.clone() };
+        let mut hosts = vec![host.to_owned()];
+        if port == self.port {
+            hosts.extend(self.hosts.iter().filter(|candidate| !candidate.eq_ignore_ascii_case(host)).cloned());
+        }
+        Address { hosts, port }
     }
 }
 
@@ -90,6 +106,9 @@ pub fn install(computer: &Computer, address: &Address) -> Option<String> {
                 ("HOSTS", hosts.iter().map(|h| h.as_str()).collect::<Vec<_>>().join(" ")),
                 ("HOOK_SH", HOOK_SH.trim_end().to_string()),
                 ("MERGE_JS", MERGE_JS.trim_end().to_string()),
+                ("MAGPIE", (computer.magpie as u8).to_string()),
+                ("MAGPIE_SH", MAGPIE_SH.trim_end().to_string()),
+                ("MAGPIE_JS", MAGPIE_JS.trim_end().to_string()),
                 ("CODEX_EVENTS", events(AgentKind::Codex).join(" ")),
                 ("CLAUDE_EVENTS", events(AgentKind::Claude).join(" ")),
             ]);
@@ -123,7 +142,10 @@ pub fn uninstall(platform: Platform) -> String {
 pub fn command(computer: &Computer, address: &Address) -> String {
     let base = format!("http://{}:{}", address.primary(), address.port);
     match computer.platform {
-        Platform::Macos => format!("curl -fsSL {base}/i/{}.sh | sh", computer.token),
+        Platform::Macos => format!(
+            "setup=$(mktemp) && curl -fsS {base}/i/{}.sh -o \"$setup\" && sh \"$setup\"; result=$?; rm -f \"$setup\"; (exit \"$result\")",
+            computer.token
+        ),
         Platform::Windows => format!(
             "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm {base}/i/{}.ps1 | iex\"",
             computer.token
@@ -152,6 +174,7 @@ mod tests {
             platform,
             token: "0123456789abcdef0123456789abcdef".into(),
             agents: vec![AgentKind::Codex, AgentKind::Claude],
+            magpie: false,
             created: 0,
             last_seen: None,
         }
@@ -190,8 +213,19 @@ mod tests {
     #[test]
     fn commands() {
         let mac = command(&computer(Platform::Macos), &address());
-        assert_eq!(mac, "curl -fsSL http://192.168.1.42:8787/i/0123456789abcdef0123456789abcdef.sh | sh");
+        assert!(mac.contains("http://192.168.1.42:8787/i/0123456789abcdef0123456789abcdef.sh"));
+        assert!(mac.contains("&& sh \"$setup\""));
         assert!(command(&computer(Platform::Windows), &address()).contains("/i/0123456789abcdef0123456789abcdef.ps1"));
+    }
+
+    #[test]
+    fn browser_address_is_first_in_setup() {
+        let browser = address().for_browser(Some("r36s.tailnet.test:8787"));
+        assert_eq!(browser.primary(), "r36s.tailnet.test");
+        assert!(browser.hosts.iter().any(|host| host == "gizlet-a1b2.local"));
+        let browser = address().for_browser(Some("r36s.tailnet.test:9876"));
+        assert_eq!(browser, Address { hosts: vec!["r36s.tailnet.test".into()], port: 9876 });
+        assert_eq!(address().for_browser(Some("$(id):8787")), address());
     }
 
     /// The macOS script parses as sh and, on a Mac, really edits both
