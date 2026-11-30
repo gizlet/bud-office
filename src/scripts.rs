@@ -18,6 +18,8 @@ const HOOK_SH: &str = include_str!("web/hook.sh");
 const HOOK_PS1: &str = include_str!("web/hook.ps1");
 const MERGE_JS: &str = include_str!("web/merge.js");
 const MERGE_PS1: &str = include_str!("web/merge.ps1");
+const MAGPIE_SH: &str = include_str!("web/magpie.sh");
+const MAGPIE_JS: &str = include_str!("web/magpie.js");
 
 /// Where computers reach the handheld: its address first, then its name.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,6 +32,20 @@ impl Address {
     /// The host to show in commands: the IP address when known.
     pub fn primary(&self) -> &str {
         self.hosts.first().map(String::as_str).unwrap_or("gizlet.local")
+    }
+
+    pub fn for_browser(&self, authority: Option<&str>) -> Address {
+        let Some(authority) = authority else { return self.clone() };
+        let (host, port) = match authority.split_once(':') {
+            Some((host, port)) => (host, port.parse::<u16>().ok()),
+            None => (authority, Some(80)),
+        };
+        let Some(port) = port.filter(|port| *port > 0 && valid_host(host)) else { return self.clone() };
+        let mut hosts = vec![host.to_owned()];
+        if port == self.port {
+            hosts.extend(self.hosts.iter().filter(|candidate| !candidate.eq_ignore_ascii_case(host)).cloned());
+        }
+        Address { hosts, port }
     }
 }
 
@@ -90,6 +106,9 @@ pub fn install(computer: &Computer, address: &Address) -> Option<String> {
                 ("HOSTS", hosts.iter().map(|h| h.as_str()).collect::<Vec<_>>().join(" ")),
                 ("HOOK_SH", HOOK_SH.trim_end().to_string()),
                 ("MERGE_JS", MERGE_JS.trim_end().to_string()),
+                ("MAGPIE", (computer.magpie as u8).to_string()),
+                ("MAGPIE_SH", MAGPIE_SH.trim_end().to_string()),
+                ("MAGPIE_JS", MAGPIE_JS.trim_end().to_string()),
                 ("CODEX_EVENTS", events(AgentKind::Codex).join(" ")),
                 ("CLAUDE_EVENTS", events(AgentKind::Claude).join(" ")),
             ]);
@@ -123,7 +142,10 @@ pub fn uninstall(platform: Platform) -> String {
 pub fn command(computer: &Computer, address: &Address) -> String {
     let base = format!("http://{}:{}", address.primary(), address.port);
     match computer.platform {
-        Platform::Macos => format!("curl -fsSL {base}/i/{}.sh | sh", computer.token),
+        Platform::Macos => format!(
+            "setup=$(mktemp) && curl -fsS {base}/i/{}.sh -o \"$setup\" && sh \"$setup\"; result=$?; rm -f \"$setup\"; (exit \"$result\")",
+            computer.token
+        ),
         Platform::Windows => format!(
             "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm {base}/i/{}.ps1 | iex\"",
             computer.token
@@ -152,6 +174,7 @@ mod tests {
             platform,
             token: "0123456789abcdef0123456789abcdef".into(),
             agents: vec![AgentKind::Codex, AgentKind::Claude],
+            magpie: false,
             created: 0,
             last_seen: None,
         }
@@ -190,8 +213,19 @@ mod tests {
     #[test]
     fn commands() {
         let mac = command(&computer(Platform::Macos), &address());
-        assert_eq!(mac, "curl -fsSL http://192.168.1.42:8787/i/0123456789abcdef0123456789abcdef.sh | sh");
+        assert!(mac.contains("http://192.168.1.42:8787/i/0123456789abcdef0123456789abcdef.sh"));
+        assert!(mac.contains("&& sh \"$setup\""));
         assert!(command(&computer(Platform::Windows), &address()).contains("/i/0123456789abcdef0123456789abcdef.ps1"));
+    }
+
+    #[test]
+    fn browser_address_is_first_in_setup() {
+        let browser = address().for_browser(Some("r36s.tailnet.test:8787"));
+        assert_eq!(browser.primary(), "r36s.tailnet.test");
+        assert!(browser.hosts.iter().any(|host| host == "gizlet-a1b2.local"));
+        let browser = address().for_browser(Some("r36s.tailnet.test:9876"));
+        assert_eq!(browser, Address { hosts: vec!["r36s.tailnet.test".into()], port: 9876 });
+        assert_eq!(address().for_browser(Some("$(id):8787")), address());
     }
 
     /// The macOS script parses as sh and, on a Mac, really edits both
@@ -258,6 +292,46 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(dir.join(".codex/hooks.json")).unwrap()).unwrap();
         assert_eq!(codex, serde_json::json!({}));
         assert!(!dir.join(".bud-office").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Magpie setup remembers a custom CODEX_HOME for the launch agent,
+    /// which does not inherit the installing shell's environment.
+    #[test]
+    fn macos_magpie_script_keeps_codex_home() {
+        if !std::path::Path::new("/usr/bin/osascript").exists() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("bud-office-magpie-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let codex_home = dir.join("Codex 'home'");
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::create_dir_all(&codex_home).unwrap();
+        let launchctl = dir.join("bin/launchctl");
+        std::fs::write(&launchctl, "#!/bin/sh\necho \"$@\" >>\"$HOME/launchctl.log\"\n").unwrap();
+        std::process::Command::new("chmod").arg("+x").arg(&launchctl).status().unwrap();
+        let mut mac = computer(Platform::Macos);
+        mac.magpie = true;
+        mac.agents.clear();
+        std::fs::write(dir.join("install.sh"), install(&mac, &address()).unwrap()).unwrap();
+        let out = std::process::Command::new("sh")
+            .arg(dir.join("install.sh"))
+            .env("HOME", &dir)
+            .env("CODEX_HOME", &codex_home)
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let read = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(". \"$HOME/.bud-office/config\" && printf %s \"$BUD_CODEX_HOME\"")
+            .env("HOME", &dir)
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), codex_home.to_str().unwrap());
+        assert!(dir.join("Library/LaunchAgents/io.gizlet.bud-office.magpie.plist").exists());
+        let calls = std::fs::read_to_string(dir.join("launchctl.log")).unwrap();
+        assert!(calls.contains("bootstrap"), "{calls}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

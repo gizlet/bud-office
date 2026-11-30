@@ -487,13 +487,25 @@ impl App {
                 .filter(|a| a.leaving.is_none())
                 .map(|a| {
                     json!({
+                        "id": a.id,
                         "kind": a.kind.label(),
+                        "agent": a.kind,
+                        "computer_id": a.computer,
                         "computer": a.computer_name,
                         "project": a.project,
                         "state": format!("{:?}", a.state).to_lowercase(),
+                        "since": (self.t - a.since).max(0.0) as u64,
+                        "sprite": a.sprite,
+                        "desk": a.desk.map(|desk| desk + 1),
                         "prompt": a.prompt,
                         "activity": a.activity,
                         "waiting": a.waiting,
+                        "reply": a.reply,
+                        "error": if a.state == State::Failed { a.error.clone() } else { None },
+                        "turns": a.turns,
+                        "tools": a.tools,
+                        "subagents": a.subagents,
+                        "unread": a.unread,
                     })
                 })
                 .collect();
@@ -949,6 +961,10 @@ impl App {
         let pad = if dot.is_some() { 24 } else { 14 };
         let w = self.text.width(&label, 12.0, Weight::Bold).ceil() as i32 + pad;
         let x = cx - w / 2;
+        if selected {
+            rounded(x - 3, y - 3, w + 6, 24, 12, rgb(0x24202b));
+            rounded(x - 2, y - 2, w + 4, 22, 11, rgb(0xffd353));
+        }
         rounded(x, y, w, 18, 9, rgba(0x2a1f2c, if selected { 245 } else { 195 }));
         let mut tx = x + 7;
         if let Some(color) = dot {
@@ -998,13 +1014,27 @@ impl App {
         let cam = self.cam();
         if self.panel == Panel::None {
             let (cx, top) = desk_center(self.selected);
-            let (x0, y0, x1, y1) = (cx - 54, top - 84 - cam, cx + 54, top + 49 - cam);
+            let (left, upper, right, lower) = (cx - 57, top - 84 - cam, cx + 57, top + 51 - cam);
             let pulse = ((t * 4.0).sin() * 0.5 + 0.5) as f32;
-            let c = mix(rgb(0xffffff), rgb(0xffc94a), pulse);
-            for (x, y, sx, sy) in [(x0, y0, 1, 1), (x1, y0, -1, 1), (x0, y1, 1, -1), (x1, y1, -1, -1)] {
-                rect(if sx > 0 { x } else { x - 10 }, if sy > 0 { y } else { y - 2 }, 11, 3, c);
-                rect(if sx > 0 { x } else { x - 2 }, if sy > 0 { y } else { y - 10 }, 3, 11, c);
+            let fill = mix(rgb(0xffc441), rgb(0xffdf62), pulse);
+            let edge = rgb(0x24202b);
+            for (x, y, from_left, from_top) in [
+                (left, upper, true, true),
+                (right, upper, false, true),
+                (left, lower, true, false),
+                (right, lower, false, false),
+            ] {
+                let (horizontal_x, horizontal_y) =
+                    (if from_left { x } else { x - 21 }, if from_top { y } else { y - 4 });
+                let (vertical_x, vertical_y) = (if from_left { x } else { x - 4 }, if from_top { y } else { y - 21 });
+                rect(horizontal_x - 2, horizontal_y - 2, 26, 9, edge);
+                rect(vertical_x - 2, vertical_y - 2, 9, 26, edge);
+                rect(horizontal_x, horizontal_y, 22, 5, fill);
+                rect(vertical_x, vertical_y, 5, 22, fill);
             }
+            let (arrow_x, arrow_y) = (cx as f32, upper as f32 + 2.0);
+            triangle((arrow_x - 12.0, arrow_y), (arrow_x + 12.0, arrow_y), (arrow_x, arrow_y + 15.0), edge);
+            triangle((arrow_x - 8.0, arrow_y + 2.0), (arrow_x + 8.0, arrow_y + 2.0), (arrow_x, arrow_y + 11.0), fill);
         }
         let ids: Vec<u64> = self.actors.keys().copied().collect();
         for id in ids {
@@ -1361,7 +1391,12 @@ impl App {
             ty += 8.0;
         }
         if ty == start {
-            self.text.draw(lang.s("还没有任务。", "No task yet."), tx, ty, 14.0, Weight::Regular, rgb(MUTED));
+            let empty = if agent.turns > 0 {
+                lang.s("当前会话没有可显示的任务内容。", "Task text is unavailable for this session.")
+            } else {
+                lang.s("还没有任务。", "No task yet.")
+            };
+            self.text.draw(empty, tx, ty, 14.0, Weight::Regular, rgb(MUTED));
         }
     }
 

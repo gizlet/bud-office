@@ -17,6 +17,10 @@ pub enum Action {
     Arrive,
     /// The user sent a prompt: work begins.
     Prompt(String),
+    /// What the agent is doing, without a tool call to show.
+    Observe(String),
+    /// A relay still lists the session as working; it is not stale.
+    Active,
     /// A tool is about to run or has run; `id` names the call when the
     /// agent does.
     Tool {

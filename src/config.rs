@@ -52,6 +52,8 @@ pub struct Computer {
     /// The secret its hook script sends with every event.
     pub token: String,
     pub agents: Vec<AgentKind>,
+    #[serde(default)]
+    pub magpie: bool,
     /// Unix seconds.
     pub created: u64,
     /// When an event last arrived from it, Unix seconds.
@@ -200,6 +202,7 @@ mod tests {
             platform: Platform::Macos,
             token: "t".repeat(32),
             agents: vec![AgentKind::Codex, AgentKind::Claude],
+            magpie: false,
             created: 1,
             last_seen: None,
         });
