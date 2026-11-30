@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// The computer id of Magpie's agents; the office names it "Magpie".
@@ -88,6 +89,13 @@ fn kind_of(agent: &str) -> AgentKind {
 
 fn poll(body: &str, sessions: &mut HashMap<String, Session>) -> Vec<Event> {
     active_requests(body.as_bytes()).map(|active| reconcile(active, sessions, COMPUTER, true)).unwrap_or_default()
+}
+
+/// A turn ID for a session that names none; never reused, so a session the
+/// relay forgot and saw again starts a new turn in the office.
+fn next_turn() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!("magpie-{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 struct Request {
@@ -187,7 +195,11 @@ fn reconcile(
         if began {
             session.working = true;
             session.turns += 1;
-            session.turn = latest.started.clone().unwrap_or_else(|| format!("magpie-{}", session.turns));
+            session.turn = latest
+                .started
+                .clone()
+                .or_else(|| relay.and_then(|request| request.turn.clone()))
+                .unwrap_or_else(next_turn);
             session.tool.clear();
             let cwd = relay
                 .and_then(|request| request.project.clone())
@@ -489,5 +501,31 @@ mod tests {
         assert_eq!(office.agents[0].state, crate::office::State::Unknown);
         send(&mut office, 10_001.0);
         assert_eq!((office.agents[0].state, office.agents[0].turns), (crate::office::State::Working, 1));
+    }
+
+    #[test]
+    fn relay_resumes_a_session_it_forgot() {
+        fn feed(relay: &mut Relay, office: &mut crate::office::Office, body: &[u8], now: f64) {
+            for event in relay.update(body, "macbook").unwrap() {
+                office.apply(event, "MacBook", now);
+            }
+        }
+        for (first, resumed) in [
+            (
+                &br#"{"active":[{"session":"chat","turn":"t1","task":"First"}]}"#[..],
+                &br#"{"active":[{"session":"chat","turn":"t2","task":"Second"}]}"#[..],
+            ),
+            (&br#"{"active":[{"session":"chat"}]}"#[..], &br#"{"active":[{"session":"chat"}]}"#[..]),
+        ] {
+            let mut relay = Relay::default();
+            let mut office = crate::office::Office::default();
+            feed(&mut relay, &mut office, first, 0.0);
+            relay.0.get_mut("chat").unwrap().last_active = Some(Instant::now() - QUIET * 2);
+            feed(&mut relay, &mut office, br#"{"active":[]}"#, 20.0);
+            assert_eq!(office.agents[0].state, crate::office::State::Done);
+            relay.0.clear();
+            feed(&mut relay, &mut office, resumed, 4000.0);
+            assert_eq!((office.agents[0].state, office.agents[0].turns), (crate::office::State::Working, 2));
+        }
     }
 }
