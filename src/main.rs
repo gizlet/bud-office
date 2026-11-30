@@ -31,7 +31,6 @@ mod hooks;
 mod input;
 mod jsonish;
 mod magpie;
-mod musicbox;
 mod net;
 mod office;
 mod scene;

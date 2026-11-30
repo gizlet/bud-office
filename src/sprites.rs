@@ -11,9 +11,6 @@ pub const FRAME_W: i32 = 34;
 pub const FRAME_H: i32 = 64;
 pub const COUNT: usize = 12;
 
-/// Each character's voice, as a pitch for the shared voice recording.
-pub const PITCH: [f32; COUNT] = [1.22, 0.86, 1.14, 0.8, 1.06, 0.92, 1.18, 0.84, 1.1, 0.9, 1.26, 0.96];
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Anim {
     FrontIdle,

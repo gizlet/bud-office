@@ -1,6 +1,6 @@
 # Bud Office · 牛马办公室
 
-A pixel office for [Gizlet OS](https://github.com/gizlet/os) handhelds such as the R36S. Every Codex or Claude Code session on your paired Mac or Windows PC is a character at a desk: it types while the agent works, says now and then what it is doing, raises a "!" and knocks when it needs your approval, and cheers "I'm done!" in its own voice when the turn ends.
+A pixel office for [Gizlet OS](https://github.com/gizlet/os) handhelds such as the R36S. Every Codex or Claude Code session on your paired Mac or Windows PC is a character at a desk. It types while the agent works, shows what it is doing in a speech bubble, knocks when it needs your approval, and plays a chime and an optional voice cue when the turn ends.
 
 ![The office](store/screenshots/office.png)
 
@@ -48,6 +48,8 @@ On a computer that runs a Magpie gateway, `BUD_OFFICE_MAGPIE=http://127.0.0.1:34
 
 `scripts/package.sh` builds the aarch64 binary against Gizlet runtime 1's raylib and writes `dist/io.gizlet.bud-office-VERSION-aarch64-unknown-linux-gnu-lite.gzl`. It needs Python 3.11+, zig, the Rust target `aarch64-unknown-linux-gnu`, and `GIZLET_RAYLIB_LIB` pointing at the folder with `libraylib.so` (`bazel build --config=r36s //runtime:raylib` in gizlet/os).
 
+The package includes Ogg Vorbis sound effects and stereo music. Playback works offline. The default café jazz track plays as a 38.4-second loop.
+
 CI runs the same build on pull requests after a `/ci` comment; changing `version` in [gizlet.toml](gizlet.toml) and merging to `main` publishes the release to the Gizlet Store.
 
 ## Files
@@ -58,7 +60,7 @@ CI runs the same build on pull requests after a `/ci` comment; changing `version
 | `src/hooks.rs`, `src/office.rs` | Reading Codex and Claude Code events, and the state of every agent |
 | `src/magpie.rs` | The optional Magpie source for the desktop build |
 | `src/app.rs`, `src/scene.rs`, `src/sprites.rs`, `src/text.rs` | Drawing the office and the panels |
-| `src/audio.rs`, `src/musicbox.rs`, `sfx/generate.py` | Sound effects, voices and music |
+| `src/audio.rs`, `src/catalog.rs` | Audio playback and music selection |
 | `assets/` | Characters, furniture, rooms, fonts, music and sound effects |
 | `art/` | Scripts that turn the reference paintings in `art/reference` into the pixel art in `assets/` |
 
@@ -66,7 +68,7 @@ CI runs the same build on pull requests after a `/ci` comment; changing `version
 
 - **Characters, furniture and rooms** were made for Bud Office from AI-generated reference art, reduced to pixel art by the scripts in `art/`, and are dedicated to the public domain (CC0).
 - **Fonts:** Lato by Łukasz Dziedzic (SIL Open Font License) and Droid Sans Fallback (Apache 2.0).
-- **Music:** Kimiko Ishizaka's *The Open Goldberg Variations* and tracks from the FreePD library, all CC0; the music box pieces are synthesized by the app. See [assets/music/CREDITS.md](assets/music/CREDITS.md).
-- **Sound effects** are synthesized by `sfx/generate.py`.
+- **Music** by OatCog, Yoiyami, Kimiko Ishizaka and contributors to the FreePD library (CC0). See [music credits](assets/music/CREDITS.md).
+- **Sound effects and voices** by Kenney, Anonimski, alegemaate, OwlStorm and SkyRaeVoicing (CC0). See [sound credits](assets/sfx/CREDITS.md).
 
 The code is MIT licensed.

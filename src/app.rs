@@ -18,7 +18,7 @@ use crate::office::{Agent, Cue, Office, State, DESKS};
 use crate::scene::{self, Art, Prop};
 use crate::scripts::Address;
 use crate::server::SharedRef;
-use crate::sprites::{Anim, Sprites, FRAME_H, FRAME_W, PITCH};
+use crate::sprites::{Anim, Sprites, FRAME_H, FRAME_W};
 use crate::text::{Lang, Text, Weight};
 use raylib_sys::Color;
 use serde_json::json;
@@ -195,7 +195,7 @@ pub struct App {
     pub panel: Panel,
     toasts: Vec<(String, f64)>,
     particles: Vec<Particle>,
-    delayed: Vec<(f64, Sfx, f32, f32)>,
+    delayed: Vec<(f64, Sfx)>,
     pub t: f64,
     /// How far the office is scrolled down.
     cam: f32,
@@ -317,10 +317,6 @@ impl App {
         self.toasts.push((text, self.t + 3.5));
     }
 
-    fn pitch(&self, id: u64) -> f32 {
-        self.office.get(id).map(|a| PITCH[a.sprite % PITCH.len()]).unwrap_or(1.0)
-    }
-
     fn burst(&mut self, x: f32, y: f32, count: usize, colors: &[u32]) {
         for i in 0..count {
             let a = self.random() * std::f32::consts::TAU;
@@ -368,24 +364,24 @@ impl App {
                         desk,
                     },
                 );
-                self.audio.play(Sfx::Select, self.pitch(id), 0.6, t);
+                self.audio.play(Sfx::Select, 0.6, t);
                 self.say(id, "来啦~", "Morning!");
             }
             Cue::Started(id) => {
-                self.audio.play(Sfx::Start, 1.0, 0.7, t);
+                self.audio.play(Sfx::Start, 0.7, t);
                 self.say(id, "开工！", "On it!");
             }
-            Cue::Tool(_) => self.audio.play(Sfx::Typing, 1.0, 0.35, t),
+            Cue::Tool(_) => self.audio.play(Sfx::Typing, 0.35, t),
             Cue::Spawned(id) => {
-                self.audio.play(Sfx::Spawn, 1.0, 0.7, t);
+                self.audio.play(Sfx::Spawn, 0.7, t);
                 let (x, y) = self.head(id);
                 self.burst(x, y, 10, &[0xffffff, 0x8fc8ff]);
                 self.say(id, "叫个帮手！", "Calling a helper!");
             }
             Cue::NeedsYou(id) => {
-                self.audio.play(Sfx::NeedYou, 1.0, 1.0, t);
+                self.audio.play(Sfx::NeedYou, 1.0, t);
                 if voice {
-                    self.delayed.push((t + 0.55, Sfx::NeedYouVoice, self.pitch(id), 1.0));
+                    self.delayed.push((t + 0.34, Sfx::NeedYouVoice));
                 }
                 if let Some(actor) = self.actors.get_mut(&id) {
                     actor.alert_until = t + 2.5;
@@ -393,9 +389,11 @@ impl App {
                 self.say(id, "在吗？", "You there?");
             }
             Cue::Done(id) => {
-                self.audio.play(Sfx::Done, 1.0, 0.9, t);
+                self.audio.play(Sfx::Done, 0.9, t);
                 if voice {
-                    self.delayed.push((t + 0.6, Sfx::DoneVoice, self.pitch(id), 1.0));
+                    let sprite = self.office.get(id).map_or(0, |agent| agent.sprite);
+                    let clip = if sprite % 2 == 0 { Sfx::DoneVoiceA } else { Sfx::DoneVoiceB };
+                    self.delayed.push((t + 0.18, clip));
                 }
                 if let Some(actor) = self.actors.get_mut(&id) {
                     actor.celebrate_until = t + 3.6;
@@ -405,15 +403,15 @@ impl App {
                 self.say(id, "我好了！", "All done!");
             }
             Cue::Failed(id) => {
-                self.audio.play(Sfx::Failed, 1.0, 0.8, t);
+                self.audio.play(Sfx::Failed, 0.8, t);
                 self.say(id, "呜…出错了", "Oops, it failed");
             }
             Cue::Stopped(id) => {
-                self.audio.play(Sfx::Back, 1.0, 0.6, t);
+                self.audio.play(Sfx::Back, 0.6, t);
                 self.say(id, "好，停下了", "Stopped.");
             }
             Cue::Unknown(id) => {
-                self.audio.play(Sfx::Unknown, self.pitch(id), 0.6, t);
+                self.audio.play(Sfx::Unknown, 0.6, t);
                 self.say(id, "嗯？", "Hmm?");
             }
             Cue::Leaving(id) => {
@@ -461,7 +459,7 @@ impl App {
             self.apply(event, &name);
         }
         for name in hellos {
-            self.audio.play(Sfx::Paired, 1.0, 1.0, self.t);
+            self.audio.play(Sfx::Paired, 1.0, self.t);
             let text = match self.lang {
                 Lang::Zh => format!("{name} 已连接！"),
                 Lang::En => format!("{name} is connected!"),
@@ -602,7 +600,7 @@ impl App {
             }
         }
         for id in yawns {
-            self.audio.play(Sfx::Yawn, self.pitch(id), 0.35, t);
+            self.audio.play(Sfx::Yawn, 0.35, t);
             self.say(id, "哈~欠", "*yawn*");
         }
     }
@@ -617,8 +615,8 @@ impl App {
         let t = self.t;
         let due: Vec<_> = self.delayed.iter().filter(|d| d.0 <= t).copied().collect();
         self.delayed.retain(|d| d.0 > t);
-        for (_, sfx, pitch, volume) in due {
-            self.audio.play(sfx, pitch, volume, t);
+        for (_, sfx) in due {
+            self.audio.play(sfx, 1.0, t);
         }
         self.move_actors(dt);
         self.follow(dt);
@@ -671,23 +669,23 @@ impl App {
                     self.selected += 4;
                 }
                 if self.selected != before {
-                    self.audio.play(Sfx::Move, 1.0, 0.5, t);
+                    self.audio.play(Sfx::Move, 0.5, t);
                 }
                 if c.pressed(Button::A) {
                     if let Some(id) = self.desk_agent(self.selected).map(|a| a.id) {
-                        self.audio.play(Sfx::Select, 1.0, 0.6, t);
+                        self.audio.play(Sfx::Select, 0.6, t);
                         self.open_detail(id);
                     }
                 }
                 if c.pressed(Button::X) {
-                    self.audio.play(Sfx::Select, 1.0, 0.6, t);
+                    self.audio.play(Sfx::Select, 0.6, t);
                     self.panel = Panel::Pending(0);
                 }
                 if c.pressed(Button::Y) {
                     let next = (catalog::scene_index(&self.settings.scene) + 1) % SCENES.len();
                     self.settings.scene = SCENES[next].id.into();
                     self.save_settings();
-                    self.audio.play(Sfx::Select, 1.0, 0.6, t);
+                    self.audio.play(Sfx::Select, 0.6, t);
                     self.toast(self.lang.s(SCENES[next].zh, SCENES[next].en).to_string());
                 }
                 if c.pressed(Button::L1) || c.pressed(Button::R1) {
@@ -695,17 +693,17 @@ impl App {
                     let next = (catalog::track_index(&self.settings.music) + step) % MUSIC.len();
                     self.settings.music = MUSIC[next].id.into();
                     self.save_settings();
-                    self.audio.play(Sfx::Move, 1.0, 0.5, t);
+                    self.audio.play(Sfx::Move, 0.5, t);
                     self.toast(format!("♪ {}", self.lang.s(MUSIC[next].zh, MUSIC[next].en)));
                 }
                 if c.pressed(Button::Start) {
-                    self.audio.play(Sfx::Select, 1.0, 0.6, t);
+                    self.audio.play(Sfx::Select, 0.6, t);
                     self.panel = Panel::Menu(0);
                 }
             }
             Panel::Detail(id) => {
                 if c.pressed(Button::B) || c.pressed(Button::A) {
-                    self.audio.play(Sfx::Back, 1.0, 0.5, t);
+                    self.audio.play(Sfx::Back, 0.5, t);
                     self.panel = Panel::None;
                 }
                 let ids: Vec<u64> = (0..DESKS).filter_map(|d| self.desk_agent(d).map(|a| a.id)).collect();
@@ -718,7 +716,7 @@ impl App {
                         None
                     };
                     if let Some(step) = step {
-                        self.audio.play(Sfx::Move, 1.0, 0.5, t);
+                        self.audio.play(Sfx::Move, 0.5, t);
                         self.open_detail(ids[(i + step) % ids.len()]);
                     }
                 }
@@ -731,28 +729,28 @@ impl App {
                 let mut sel = sel.min(list.len().saturating_sub(1));
                 if nav(Button::Down) && sel + 1 < list.len() {
                     sel += 1;
-                    self.audio.play(Sfx::Move, 1.0, 0.5, t);
+                    self.audio.play(Sfx::Move, 0.5, t);
                 }
                 if nav(Button::Up) && sel > 0 {
                     sel -= 1;
-                    self.audio.play(Sfx::Move, 1.0, 0.5, t);
+                    self.audio.play(Sfx::Move, 0.5, t);
                 }
                 self.panel = Panel::Pending(sel);
                 if c.pressed(Button::A) {
                     if let Some(id) = list.get(sel) {
-                        self.audio.play(Sfx::Select, 1.0, 0.6, t);
+                        self.audio.play(Sfx::Select, 0.6, t);
                         self.open_detail(*id);
                     }
                 }
                 if c.pressed(Button::B) || c.pressed(Button::X) {
-                    self.audio.play(Sfx::Back, 1.0, 0.5, t);
+                    self.audio.play(Sfx::Back, 0.5, t);
                     self.panel = Panel::None;
                 }
             }
             Panel::Menu(sel) => self.menu_input(sel, c),
             Panel::Pairing | Panel::About => {
                 if c.pressed(Button::B) || c.pressed(Button::A) || c.pressed(Button::Start) {
-                    self.audio.play(Sfx::Back, 1.0, 0.5, t);
+                    self.audio.play(Sfx::Back, 0.5, t);
                     self.panel = if self.panel == Panel::About { Panel::Menu(7) } else { Panel::None };
                 }
             }
@@ -764,11 +762,11 @@ impl App {
         let mut sel = sel;
         if c.nav(Button::Down) {
             sel = (sel + 1) % MENU_ITEMS;
-            self.audio.play(Sfx::Move, 1.0, 0.5, t);
+            self.audio.play(Sfx::Move, 0.5, t);
         }
         if c.nav(Button::Up) {
             sel = (sel + MENU_ITEMS - 1) % MENU_ITEMS;
-            self.audio.play(Sfx::Move, 1.0, 0.5, t);
+            self.audio.play(Sfx::Move, 0.5, t);
         }
         self.panel = Panel::Menu(sel);
         let step: i32 = if c.nav(Button::Right) {
@@ -801,7 +799,7 @@ impl App {
             }
             if sel <= 5 {
                 self.save_settings();
-                self.audio.play(Sfx::Move, 1.0, 0.6, t);
+                self.audio.play(Sfx::Move, 0.6, t);
             }
         }
         if c.pressed(Button::A) {
@@ -815,10 +813,10 @@ impl App {
                 8 => self.quit = true,
                 _ => {}
             }
-            self.audio.play(Sfx::Select, 1.0, 0.6, t);
+            self.audio.play(Sfx::Select, 0.6, t);
         }
         if c.pressed(Button::B) || c.pressed(Button::Start) {
-            self.audio.play(Sfx::Back, 1.0, 0.5, t);
+            self.audio.play(Sfx::Back, 0.5, t);
             self.panel = Panel::None;
         }
     }
@@ -1420,7 +1418,7 @@ impl App {
             (lang.s("音乐音量", "Music volume"), format!("{}%", s.music_volume)),
             (lang.s("音效音量", "Effects volume"), format!("{}%", s.sfx_volume)),
             (
-                lang.s("小人说话", "Voices"),
+                lang.s("提示语音", "Voice cues"),
                 lang.s(if s.voice { "开" } else { "关" }, if s.voice { "On" } else { "Off" }).into(),
             ),
             (
@@ -1552,10 +1550,13 @@ impl App {
                 "Music: Kimiko Ishizaka, The Open Goldberg Variations (CC0)",
             ),
             lang.s(
-                "FreePD 曲库（CC0）；八音盒由本应用合成（CC0）",
-                "FreePD library (CC0); music boxes made by this app (CC0)",
+                "音乐：OatCog、Yoiyami 和 FreePD 曲库（CC0）",
+                "Music: OatCog, Yoiyami and the FreePD library (CC0)",
             ),
-            lang.s("音效：本应用用代码合成", "Sound effects: synthesized by this app"),
+            lang.s(
+                "音效：Kenney、Anonimski、alegemaate、OwlStorm、SkyRaeVoicing（CC0）",
+                "Effects: Kenney, Anonimski, alegemaate, OwlStorm, SkyRaeVoicing (CC0)",
+            ),
             "github.com/gizlet/bud-office",
         ];
         let mut ty = (y + 34) as f32;

@@ -16,11 +16,9 @@ pub const SCENES: [Choice; 3] = [
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Source {
     Silence,
-    /// A music box rendition made at start-up from a public domain melody.
-    MusicBox(usize),
     /// A bundled CC0 recording under `assets/music`.
     File(&'static str),
-    /// Every other track in turn.
+    /// Randomly select a bundled recording.
     Shuffle,
 }
 
@@ -31,16 +29,22 @@ pub struct Track {
     pub source: Source,
 }
 
-pub const MUSIC: [Track; 9] = [
+pub const DEFAULT_MUSIC: &str = MUSIC[1].id;
+
+pub const MUSIC: [Track; 8] = [
     Track { id: "off", zh: "关闭", en: "Off", source: Source::Silence },
-    Track { id: "box-canon", zh: "八音盒 · 卡农", en: "Music box · Canon in D", source: Source::MusicBox(0) },
     Track {
-        id: "box-minuet",
-        zh: "八音盒 · G 大调小步舞曲",
-        en: "Music box · Minuet in G",
-        source: Source::MusicBox(1),
+        id: "coffee-house",
+        zh: "咖啡馆爵士",
+        en: "Coffee House Bump",
+        source: Source::File("coffee-house-bump.ogg"),
     },
-    Track { id: "box-joy", zh: "八音盒 · 欢乐颂", en: "Music box · Ode to Joy", source: Source::MusicBox(2) },
+    Track {
+        id: "first-light",
+        zh: "初光微粒",
+        en: "First Light Particles",
+        source: Source::File("first-light-particles.ogg"),
+    },
     Track {
         id: "goldberg-aria",
         zh: "哥德堡变奏曲 · 咏叹调",
