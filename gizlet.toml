@@ -1,9 +1,10 @@
 id = "io.gizlet.bud-office"
 name = "Bud Office"
-version = "0.2.0"
+version = "0.2.1"
+kind = "app"
 category = "app"
 description = "A pixel office on your handheld where every Codex and Claude Code session on your computers is a little worker at a desk. See who is busy, who needs you and who is done."
-tags = ["ai", "agents", "codex", "claude", "productivity", "pixel-art"]
+subcategories = ["productivity", "developer"]
 color = "#C8553D"
 license = "MIT"
 runtime = 1
