@@ -15,6 +15,12 @@ Open Bud Office, press START and choose **Connect computers**. On your computer,
 
 The handheld only shows what your agents report; it never controls them. Approvals are still made on your computer.
 
+If your Mac runs a Magpie gateway, choose **Magpie gateway** instead of hooks. A background relay shows each active session as a character, with a preview of its task.
+
+## The whole office on one page
+
+After pairing, the page on your computer becomes a task board. Every session sits in one of four columns: Needs you, Working, Done and Idle. Each card shows the character, project, task, current tool, approval request or reply, and how long it has been there. Filter by computer or search for a project.
+
 ## Make it yours
 
 Switch between rooms with Y, pick a bundled jazz, piano or ambient track with L and R, and adjust the volume and voice cues under START.
