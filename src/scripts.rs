@@ -294,4 +294,44 @@ mod tests {
         assert!(!dir.join(".bud-office").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// The Magpie setup remembers a custom CODEX_HOME for the launch agent,
+    /// which does not inherit the installing shell's environment.
+    #[test]
+    fn macos_magpie_script_keeps_codex_home() {
+        if !std::path::Path::new("/usr/bin/osascript").exists() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("bud-office-magpie-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let codex_home = dir.join("Codex 'home'");
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::create_dir_all(&codex_home).unwrap();
+        let launchctl = dir.join("bin/launchctl");
+        std::fs::write(&launchctl, "#!/bin/sh\necho \"$@\" >>\"$HOME/launchctl.log\"\n").unwrap();
+        std::process::Command::new("chmod").arg("+x").arg(&launchctl).status().unwrap();
+        let mut mac = computer(Platform::Macos);
+        mac.magpie = true;
+        mac.agents.clear();
+        std::fs::write(dir.join("install.sh"), install(&mac, &address()).unwrap()).unwrap();
+        let out = std::process::Command::new("sh")
+            .arg(dir.join("install.sh"))
+            .env("HOME", &dir)
+            .env("CODEX_HOME", &codex_home)
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let read = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(". \"$HOME/.bud-office/config\" && printf %s \"$BUD_CODEX_HOME\"")
+            .env("HOME", &dir)
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), codex_home.to_str().unwrap());
+        assert!(dir.join("Library/LaunchAgents/io.gizlet.bud-office.magpie.plist").exists());
+        let calls = std::fs::read_to_string(dir.join("launchctl.log")).unwrap();
+        assert!(calls.contains("bootstrap"), "{calls}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -228,6 +228,9 @@ fn reconcile(
                 ));
             }
         }
+        if is_active {
+            events.push(event(Action::Active, None, &session.turn));
+        }
         let quiet = session.last_active.is_none_or(|t| now.duration_since(t) > QUIET);
         if finished || (session.rollout.is_none() && quiet) {
             let action = match &latest.done {
@@ -413,10 +416,12 @@ mod tests {
         let mut sessions = HashMap::new();
         let body = r#"{"active":[{"agent":"claude","session":"zz-no-such-session"}]}"#;
         let events = poll(body, &mut sessions);
-        assert_eq!(events.len(), 2);
+        assert_eq!(events.len(), 3);
         assert_eq!(events[0].action, Action::Arrive);
         assert_eq!(events[1].agent, AgentKind::Claude);
-        assert!(poll(body, &mut sessions).is_empty());
+        assert_eq!(events[2].action, Action::Active);
+        let again = poll(body, &mut sessions);
+        assert!(again.iter().all(|event| event.action == Action::Active), "{again:?}");
         sessions.get_mut("zz-no-such-session").unwrap().last_active = Some(Instant::now() - QUIET * 2);
         let events = poll(r#"{"active":[]}"#, &mut sessions);
         assert_eq!(events.len(), 1);
@@ -428,10 +433,13 @@ mod tests {
         let mut relay = Relay::default();
         let active = br#"{"active":[{"agent":"codex","session":"shared-session"}]}"#;
         let events = relay.update(active, "macbook").unwrap();
-        assert_eq!(events.len(), 2);
+        assert_eq!(events.len(), 3);
         assert!(events.iter().all(|event| event.computer == "macbook"));
         assert!(relay.update(br#"{"error":"offline"}"#, "macbook").is_none());
-        assert!(relay.update(active, "macbook").unwrap().is_empty());
+        assert_eq!(
+            relay.update(active, "macbook").unwrap().iter().map(|event| &event.action).collect::<Vec<_>>(),
+            [&Action::Active]
+        );
         relay.0.get_mut("shared-session").unwrap().last_active = Some(Instant::now() - QUIET * 2);
         assert_eq!(relay.update(br#"{"active":[]}"#, "macbook").unwrap()[0].action, Action::Done(None));
     }
@@ -459,5 +467,27 @@ mod tests {
             ),
             (1, 1, 2, Some("Follow-up".into()))
         );
+    }
+
+    #[test]
+    fn relay_keeps_a_long_turn_working() {
+        let mut relay = Relay::default();
+        let mut office = crate::office::Office::default();
+        let snapshot = br#"{"active":[{"session":"chat","turn":"t1","task":"Long build"}]}"#;
+        let mut send = |office: &mut crate::office::Office, now: f64| {
+            for event in relay.update(snapshot, "macbook").unwrap() {
+                office.apply(event, "MacBook", now);
+            }
+        };
+        for minute in 0..30 {
+            let now = minute as f64 * 60.0;
+            send(&mut office, now);
+            office.tick(now + 1.0, 600.0);
+        }
+        assert_eq!((office.agents[0].state, office.agents[0].turns), (crate::office::State::Working, 1));
+        office.tick(10_000.0, 600.0);
+        assert_eq!(office.agents[0].state, crate::office::State::Unknown);
+        send(&mut office, 10_001.0);
+        assert_eq!((office.agents[0].state, office.agents[0].turns), (crate::office::State::Working, 1));
     }
 }

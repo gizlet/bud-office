@@ -654,7 +654,9 @@ mod tests {
         assert_eq!(post(&path, snapshot).status, 204);
         let guard = shared.lock().unwrap();
         assert!(guard.config.computers[0].last_seen.is_some());
-        assert_eq!(guard.inbox.len(), 2);
+        let actions: Vec<_> = guard.inbox.iter().map(|event| &event.action).collect();
+        assert_eq!(actions.len(), 4, "{actions:?}");
+        assert_eq!(actions[3], &crate::hooks::Action::Active);
         assert!(guard.inbox.iter().all(|event| event.computer == computer.id && event.session == "s"));
     }
 

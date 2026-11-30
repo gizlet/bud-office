@@ -31,11 +31,21 @@ function readRollout(path) {
         const end = Number(file.seekToEndOfFile);
         const start = Math.max(0, end - 4194304);
         file.seekToFileOffset(start);
-        const data = file.readDataOfLength(end - start);
+        let data = file.readDataOfLength(end - start);
+        const newline = $('\n').dataUsingEncoding($.NSUTF8StringEncoding);
+        const find = (options) => Number(data.rangeOfDataOptionsRange(newline, options, $.NSMakeRange(0, Number(data.length))).location);
+        const slice = (from, to) => data.subdataWithRange($.NSMakeRange(from, to - from));
+        if (start) {
+            const first = find(0);
+            if (!(first < Number(data.length))) return {};
+            data = slice(first + 1, Number(data.length));
+        }
+        const last = find($.NSDataSearchBackwards);
+        if (!(last < Number(data.length))) return {};
+        data = slice(0, last + 1);
         const text = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding));
         if (typeof text !== 'string') return {};
         const lines = text.split('\n');
-        if (start) lines.shift();
         const result = {};
         for (const line of lines) {
             if (!line.startsWith('{') || !line.includes('"payload"')) continue;

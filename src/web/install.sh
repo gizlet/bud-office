@@ -43,6 +43,8 @@ fi
 if [ "{{MAGPIE}}" = 1 ]; then
 	codex_home=${CODEX_HOME:-$HOME/.codex}
 	claude_home=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+	quoted_home=$(printf '%s' "$codex_home" | sed "s/'/'\\\\''/g")
+	printf "BUD_CODEX_HOME='%s'\n" "$quoted_home" >>"$dir/config"
 	for file in "$codex_home/hooks.json" "$claude_home/settings.json"; do
 		if [ -f "$file" ]; then
 			merge "$file" remove any none
