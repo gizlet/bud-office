@@ -180,7 +180,7 @@ fn main() {
         return;
     }
 
-    while !unsafe { ffi::WindowShouldClose() } && !app.quit {
+    while !unsafe { ffi::WindowShouldClose() } {
         let dt = unsafe { ffi::GetFrameTime() }.min(0.1);
         let now = unsafe { ffi::GetTime() };
         controls.poll(dt, now);
