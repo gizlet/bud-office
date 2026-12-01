@@ -177,7 +177,7 @@ pub enum Panel {
     About,
 }
 
-const MENU_ITEMS: usize = 9;
+const MENU_ITEMS: usize = 8;
 
 pub struct App {
     pub lang: Lang,
@@ -204,7 +204,6 @@ pub struct App {
     next_snapshot: f64,
     pub server_error: Option<String>,
     pub hour_override: Option<f32>,
-    pub quit: bool,
     seed: u64,
     /// When any character last said what it is working on.
     last_progress: f64,
@@ -240,7 +239,6 @@ impl App {
             next_snapshot: 0.0,
             server_error: None,
             hour_override: None,
-            quit: false,
             seed: 0x9E3779B97F4A7C15,
             last_progress: f64::NEG_INFINITY,
         };
@@ -822,7 +820,6 @@ impl App {
                 }
                 6 => self.panel = Panel::Pairing,
                 7 => self.panel = Panel::About,
-                8 => self.quit = true,
                 _ => {}
             }
             self.audio.play(Sfx::Select, 0.6, t);
@@ -1465,7 +1462,6 @@ impl App {
             ),
             (lang.s("连接电脑", "Connect computers"), String::new()),
             (lang.s("关于", "About"), String::new()),
-            (lang.s("退出", "Quit"), String::new()),
         ];
         for (i, (label, value)) in items.iter().enumerate() {
             let ry = y + 24 + i as i32 * 37;
