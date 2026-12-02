@@ -312,6 +312,7 @@ impl App {
     }
 
     fn toast(&mut self, text: String) {
+        self.text.ensure(&text);
         self.toasts.push((text, self.t + 3.5));
     }
 
@@ -427,6 +428,22 @@ impl App {
 
     /// Feeds one hook event into the office (also used by the demo).
     pub fn apply(&mut self, event: Event, computer_name: &str) {
+        self.text.ensure(computer_name);
+        if let Some(cwd) = &event.cwd {
+            let cwd = cwd.trim_end_matches(['/', '\\']);
+            self.text.ensure(cwd.rsplit(['/', '\\']).next().unwrap_or(cwd));
+        }
+        match &event.action {
+            Action::Prompt(text) | Action::Observe(text) | Action::Failed(text) | Action::Done(Some(text)) => {
+                self.text.ensure(text)
+            }
+            Action::Tool { name, summary, .. } => {
+                self.text.ensure(name);
+                self.text.ensure(summary);
+            }
+            Action::NeedsYou { text, .. } => self.text.ensure(text),
+            _ => {}
+        }
         let cues = self.office.apply(event, computer_name, self.t);
         for cue in cues {
             self.cue(cue);
@@ -902,7 +919,6 @@ impl App {
             Panel::Pairing => self.draw_pairing(),
             Panel::About => self.draw_about(),
         }
-        self.text.end_frame();
     }
 
     fn draw_desk(&mut self, desk: usize, lights: &mut Vec<(f32, f32, Color)>) {
@@ -1628,7 +1644,11 @@ impl App {
             (6.0, ev("w", AgentKind::Codex, "s3", "C:\\code\\shop-app", "t1", tool("apply_patch", "src/theme.css")), "Windows PC"),
             (7.5, ev("m", AgentKind::Codex, "s5", "/Users/me/gizlet/bud-office", "t1", Action::SubagentStart), "MacBook"),
             (9.0, ev("w", AgentKind::Codex, "s3", "C:\\code\\shop-app", "t1", Action::NeedsYou { tool: Some("Bash".into()), call: "git push origin dark-mode".into(), id: None, text: "推送分支到远端\ngit push origin dark-mode".into() }), "Windows PC"),
-            (10.0, ev("m", AgentKind::Claude, "s2", "/Users/me/web/landing", "t1", Action::Done(Some("Release notes are in CHANGELOG.md: install steps, the new office scenes and the music library.".into()))), "MacBook"),
+            (10.0, ev("m", AgentKind::Claude, "s2", "/Users/me/web/landing", "t1", Action::Done(Some(concat!(
+                "Release notes 已写入 CHANGELOG.md。\u{9e92}麟 café 场景、离线音乐和安装步骤已经验证。",
+                " On a 640×480 handheld, the long mixed-language reply wraps while keeping the full path together where possible. ",
+                "夜班交接还包括升级前的备份说明、下载校验和重启后的检查步骤。"
+            ).into()))), "MacBook"),
             (11.0, ev("w", AgentKind::Claude, "s4", "C:\\code\\api", "t1", Action::Failed("API Error: Rate limit reached".into())), "Windows PC"),
             (12.0, ev("m", AgentKind::Codex, "s1", "/Users/me/gizlet/os", "t1", tool("Bash", "bazel test //targets/sd_image/gameconsole/r36s:boot_test")), "MacBook"),
         ];

@@ -24,17 +24,18 @@ export BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu="-isystem $inc/aarch64
 cd "$root"
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("gizlet.toml", "rb"))["version"])')
 GIZLET_APP_VERSION="$version" cargo build --release --locked --target "$target" --features gizlet-os
+rayui_dir=$(cargo metadata --offline --locked --format-version 1 --filter-platform "$target" |
+	python3 -c 'import json, pathlib, sys; print(next(pathlib.Path(p["manifest_path"]).parent for p in json.load(sys.stdin)["packages"] if p["name"] == "rayui"))')
 
 rm -rf "$out"
-mkdir -p "$out/bin" "$out/licenses" "$out/assets/fonts"
+mkdir -p "$out/bin" "$out/licenses" "$out/assets"
 cp "target/$target/release/bud-office" "$out/bin/bud-office"
 for dir in chars props scenes music sfx; do
 	cp -R "assets/$dir" "$out/assets/$dir"
 done
-cp assets/fonts/*.ttf "$out/assets/fonts/"
 cp LICENSE "$out/licenses/bud-office-MIT.txt"
-cp assets/fonts/Lato-OFL.txt "$out/licenses/lato-OFL.txt"
-cp assets/fonts/DroidSansFallback-LICENSE.txt "$out/licenses/droid-sans-fallback-Apache-2.0.txt"
+cp "$rayui_dir/LICENSE" "$out/licenses/rayui-MIT.txt"
+cp "$rayui_dir"/fonts/*.txt "$out/licenses/"
 cp assets/music/CREDITS.md "$out/licenses/music-CREDITS.md"
 cp assets/sfx/CREDITS.md "$out/licenses/sfx-CREDITS.md"
 python3 scripts/pack.py "$out" "$target"

@@ -52,6 +52,8 @@ cargo test
 
 `BUD_OFFICE_CAPTURE=shot.png` renders one 640×480 frame of the demo and exits; `BUD_OFFICE_VIEW` (`office`, `detail`, `pending`, `menu`, `pairing`, `about`), `BUD_OFFICE_SCENE`, `BUD_OFFICE_HOUR` and `BUD_OFFICE_AT` choose what it shows. On a Linux machine without a display, wrap it in `xvfb-run`. Other variables are listed at the top of [src/main.rs](src/main.rs).
 
+Bud Office uses [rayui](https://github.com/gizlet/rayui) to measure and draw text on its pixel-art canvas. On newer Gizlet OS releases the launcher provides `GIZLET_FONT_DIR` with the Gizlet Sans regular and bold faces. Older Runtime 1 releases and desktop builds use rayui's bundled fonts when the font directory is absent or the pair is invalid. To compare the font paths on desktop, capture the `detail` view at `BUD_OFFICE_AT=13` with `GIZLET_FONT_DIR` set to a Runtime font directory, then capture again with it unset. The demo reply contains mixed Chinese and English text and introduces a new glyph after the first frame.
+
 On a computer that runs a Magpie gateway, `BUD_OFFICE_MAGPIE=http://127.0.0.1:3425 cargo run --release` also shows the sessions working through it, without hooks: Magpie's `/v1/magpie/concurrency` tells which sessions have requests in flight, and for Codex sessions the rollout files in `~/.codex/sessions` add the project, prompt, tools and reply. Approvals ("needs you") still need the hooks.
 
 ## Build the package
@@ -71,13 +73,13 @@ CI runs the same build on pull requests after a `/ci` comment; changing `version
 | `src/magpie.rs` | The optional Magpie source for the desktop build |
 | `src/app.rs`, `src/scene.rs`, `src/sprites.rs`, `src/text.rs` | Drawing the office and the panels |
 | `src/audio.rs`, `src/catalog.rs` | Audio playback and music selection |
-| `assets/` | Characters, furniture, rooms, fonts, music and sound effects |
+| `assets/` | Characters, furniture, rooms, music and sound effects |
 | `art/` | Scripts that turn the reference paintings in `art/reference` into the pixel art in `assets/` |
 
 ## Credits
 
 - **Characters, furniture and rooms** were made for Bud Office from AI-generated reference art, reduced to pixel art by the scripts in `art/`, and are dedicated to the public domain (CC0).
-- **Fonts:** Lato by Łukasz Dziedzic (SIL Open Font License) and Droid Sans Fallback (Apache 2.0).
+- **Fonts:** Gizlet Sans from Gizlet OS, with Inter, Space Grotesk (SIL Open Font License) and Droid Sans Fallback (Apache 2.0) bundled through rayui.
 - **Music** by OatCog, Yoiyami, Kimiko Ishizaka and contributors to the FreePD library (CC0). See [music credits](assets/music/CREDITS.md).
 - **Sound effects and voices** by Kenney, Anonimski, alegemaate, OwlStorm and SkyRaeVoicing (CC0). See [sound credits](assets/sfx/CREDITS.md).
 
