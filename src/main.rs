@@ -40,7 +40,7 @@ mod server;
 mod sprites;
 mod text;
 
-use raylib_sys::{self as ffi, ConfigFlags as F, Rectangle, Vector2};
+use raylib_sys::{self as ffi, ConfigFlags as F, Rectangle, RenderTexture, Vector2};
 use std::sync::{Arc, Mutex};
 
 /// Without a window system: raylib's DRM platform on the whole panel.
@@ -54,6 +54,17 @@ fn env_size(name: &str) -> Option<(i32, i32)> {
 
 fn env_on(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| v == "1")
+}
+
+fn draw_canvas(app: &mut app::App, canvas: RenderTexture) {
+    app.text.begin_frame();
+    unsafe {
+        ffi::BeginTextureMode(canvas);
+        ffi::ClearBackground(gfx::rgb(0x000000));
+    }
+    gfx::canvas_blend();
+    app.draw();
+    unsafe { ffi::EndTextureMode() };
 }
 
 fn main() {
@@ -93,10 +104,7 @@ fn main() {
             ffi::IsAudioDeviceReady()
         };
     let lang = text::Lang::from_env();
-    let fonts = audio::assets_dir().join("fonts");
-    let read =
-        |name: &str| std::fs::read(fonts.join(name)).unwrap_or_else(|e| panic!("bud-office: cannot read {name}: {e}"));
-    let text = text::Text::new(read("Lato-Regular.ttf"), read("Lato-Bold.ttf"), read("DroidSansFallbackFull.ttf"), 1.0);
+    let mut text = text::Text::new();
 
     // The demo and captures keep nothing and serve nothing.
     let store = Arc::new(config::Store::from_env(!demo));
@@ -116,6 +124,9 @@ fn main() {
     };
     if !demo {
         magpie::start(shared.clone());
+    }
+    if let Some(error) = &server_error {
+        text.ensure(error);
     }
     let mut app = app::App::new(lang, shared, store, audio::Audio::new(audio_on), text);
     app.server_error = server_error;
@@ -141,6 +152,7 @@ fn main() {
     let mut controls = input::Controls::new();
 
     if let Some(path) = capture {
+        draw_canvas(&mut app, canvas);
         let at: f64 = std::env::var("BUD_OFFICE_AT").ok().and_then(|s| s.parse().ok()).unwrap_or(14.0);
         for _ in 0..(at * 30.0) as usize {
             let before = app.t;
@@ -148,20 +160,8 @@ fn main() {
             app.demo_step(before, app.t);
         }
         app.open_view(&std::env::var("BUD_OFFICE_VIEW").unwrap_or_default());
-        // Two frames: the first may add characters to the font atlas.
-        for _ in 0..2 {
-            unsafe {
-                ffi::BeginTextureMode(canvas);
-                ffi::ClearBackground(gfx::rgb(0x000000));
-            }
-            gfx::canvas_blend();
-            app.draw();
-            unsafe {
-                ffi::EndTextureMode();
-                ffi::BeginDrawing();
-                ffi::EndDrawing();
-            }
-        }
+        draw_canvas(&mut app, canvas);
+        drop(app);
         unsafe {
             let mut image = ffi::LoadImageFromTexture(canvas.texture);
             ffi::ImageFlipVertical(&mut image);
@@ -171,6 +171,7 @@ fn main() {
             let path = std::ffi::CString::new(path.as_str()).unwrap();
             let ok = ffi::ExportImage(image, path.as_ptr());
             ffi::UnloadImage(image);
+            ffi::UnloadRenderTexture(canvas);
             ffi::CloseWindow();
             if !ok {
                 eprintln!("bud-office: could not write the capture");
@@ -189,14 +190,8 @@ fn main() {
         if demo {
             app.demo_step(before, app.t);
         }
+        draw_canvas(&mut app, canvas);
         unsafe {
-            ffi::BeginTextureMode(canvas);
-            ffi::ClearBackground(gfx::rgb(0x000000));
-        }
-        gfx::canvas_blend();
-        app.draw();
-        unsafe {
-            ffi::EndTextureMode();
             let (sw, sh) = (ffi::GetRenderWidth() as f32, ffi::GetRenderHeight() as f32);
             // Whole-pixel scaling keeps the pixel art sharp; letterbox the rest.
             // A window smaller than the canvas shrinks it to fit.
@@ -211,7 +206,9 @@ fn main() {
             ffi::EndDrawing();
         }
     }
+    drop(app);
     unsafe {
+        ffi::UnloadRenderTexture(canvas);
         if audio_on {
             ffi::CloseAudioDevice();
         }
