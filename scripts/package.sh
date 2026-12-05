@@ -26,6 +26,8 @@ version=$(python3 -c 'import tomllib; print(tomllib.load(open("gizlet.toml", "rb
 GIZLET_APP_VERSION="$version" cargo build --release --locked --target "$target" --features gizlet-os
 rayui_dir=$(cargo metadata --offline --locked --format-version 1 --filter-platform "$target" |
 	python3 -c 'import json, pathlib, sys; print(next(pathlib.Path(p["manifest_path"]).parent for p in json.load(sys.stdin)["packages"] if p["name"] == "rayui"))')
+device_input_dir=$(cargo metadata --offline --locked --format-version 1 --filter-platform "$target" |
+	python3 -c 'import json, pathlib, sys; print(next(pathlib.Path(p["manifest_path"]).parent for p in json.load(sys.stdin)["packages"] if p["name"] == "gizlet-device-input"))')
 
 rm -rf "$out"
 mkdir -p "$out/bin" "$out/licenses" "$out/assets"
@@ -36,6 +38,7 @@ done
 cp LICENSE "$out/licenses/bud-office-MIT.txt"
 cp "$rayui_dir/LICENSE" "$out/licenses/rayui-MIT.txt"
 cp "$rayui_dir"/fonts/*.txt "$out/licenses/"
+cp "$device_input_dir/LICENSE" "$out/licenses/gizlet-device-input-MIT.txt"
 cp assets/music/CREDITS.md "$out/licenses/music-CREDITS.md"
 cp assets/sfx/CREDITS.md "$out/licenses/sfx-CREDITS.md"
 python3 scripts/pack.py "$out" "$target"

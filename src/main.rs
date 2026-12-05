@@ -5,7 +5,8 @@
 //!
 //! Environment:
 //! - `GIZLET_LANG=en`: English (Simplified Chinese otherwise).
-//! - `GIZLET_SWAP_AB=1`: swap the A and B buttons.
+//! - `GIZLET_INPUT_CONFIG`: path to a `gizlet-device-input` keyboard/controller mapping JSON.
+//! - `GIZLET_SWAP_AB=1`: swap the controllers' A and B buttons when `GIZLET_INPUT_CONFIG` gives no mapping.
 //! - `GIZLET_SAVE_DIR`: where `config.json` is kept (`./save` otherwise).
 //! - `BUD_OFFICE_ASSETS`: the assets folder (`./assets` otherwise).
 //! - `BUD_OFFICE_WINDOW=WxH`: the desktop window size (default 1280x960).
@@ -24,8 +25,6 @@ mod app;
 mod audio;
 mod catalog;
 mod config;
-#[cfg(all(target_os = "linux", feature = "gizlet-os"))]
-mod evdev;
 mod gfx;
 mod hooks;
 mod input;
