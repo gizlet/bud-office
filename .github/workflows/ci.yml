@@ -51,6 +51,8 @@ jobs:
       head_sha: ${{ inputs.head_sha }}
 
   package:
+    # package.yml runs ./scripts/dev.sh package and uploads gizlet-packages
+    # for both PR validation and release, plus the five rendered screenshots.
     needs: start
     if: >-
       !cancelled() && (
