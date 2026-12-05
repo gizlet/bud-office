@@ -4,7 +4,8 @@ name: CI
 # posted by gizlet-bot when the pull request is opened or updated, or by a
 # writer to run it again. Comment events run this file from the default
 # branch, so a pull request cannot rewrite its own required check. Do not add
-# a pull_request trigger.
+# a pull_request trigger. The reusable package.yml runs ./scripts/dev.sh package
+# and uploads gizlet-packages and the five rendered screenshots.
 
 on:
   issue_comment:
@@ -51,8 +52,6 @@ jobs:
       head_sha: ${{ inputs.head_sha }}
 
   package:
-    # package.yml runs ./scripts/dev.sh package and uploads gizlet-packages
-    # for both PR validation and release, plus the five rendered screenshots.
     needs: start
     if: >-
       !cancelled() && (
