@@ -4,13 +4,15 @@ name: CI
 # posted by gizlet-bot when the pull request is opened or updated, or by a
 # writer to run it again. Comment events run this file from the default
 # branch, so a pull request cannot rewrite its own required check. Do not add
-# a pull_request trigger.
+# a pull_request trigger. The reusable package.yml runs ./scripts/dev.sh package
+# and uploads gizlet-packages and the five rendered screenshots.
 
 on:
   issue_comment:
     types: [created]
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       pull_request_number:
@@ -23,6 +25,11 @@ on:
         required: false
         default: ''
         type: string
+
+# Comment events and PR dispatches can share main's ref with a live release.
+concurrency:
+  group: store-ci-${{ (github.event_name == 'issue_comment' || inputs.pull_request_number != '') && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 permissions: {}
 
@@ -50,6 +57,9 @@ jobs:
       !cancelled() && (
         needs.start.outputs.run == 'true'
         || (needs.start.result == 'skipped' && github.event_name != 'issue_comment'))
+    concurrency:
+      group: ci-package-${{ needs.start.outputs.number || github.ref }}
+      cancel-in-progress: ${{ needs.start.outputs.run == 'true' }}
     permissions:
       contents: read
     uses: ./.github/workflows/package.yml
@@ -68,3 +78,15 @@ jobs:
       check_run_id: ${{ needs.start.outputs.check_run_id }}
       comment_id: ${{ needs.start.outputs.comment_id }}
       result: ${{ needs.package.result }}
+
+  release:
+    needs: package
+    if: >-
+      !cancelled() && needs.package.result == 'success' && (
+        github.event_name == 'push'
+        || (github.event_name == 'workflow_dispatch' && inputs.pull_request_number == ''
+            && (github.ref_type == 'tag' || github.ref == 'refs/heads/main')))
+    permissions:
+      contents: write
+      id-token: write
+    uses: gizlet/.github/.github/workflows/store-channels.yml@latest

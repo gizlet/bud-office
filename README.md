@@ -62,7 +62,9 @@ On a computer that runs a Magpie gateway, `BUD_OFFICE_MAGPIE=http://127.0.0.1:34
 
 The package includes Ogg Vorbis sound effects and stereo music. Playback works offline. The default café jazz track plays as a 38.4-second loop.
 
-CI runs the same build on pull requests after a `/ci` comment; changing `version` in [gizlet.toml](gizlet.toml) and merging to `main` publishes the release to the Gizlet Store.
+Run `./scripts/dev.sh test` for the unit tests, `./scripts/dev.sh build` for a desktop build, and `./scripts/dev.sh package` for the handheld package. The Store distribution targets Gizlet OS on the handheld. Mac and Windows computers pair with it through the browser.
+
+A `/ci` comment on a pull request runs the tests, renders five views, and builds the package. Every push to `main` publishes a GitHub pre-release and a Gizlet Store dev release at `v<version>-dev.<run number>`. To publish a stable release, tag a commit on `main` with `v<version>` matching [gizlet.toml](gizlet.toml), then raise the plain version for the next development cycle.
 
 ## Files
 
