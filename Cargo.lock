@@ -39,8 +39,9 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "bud-office"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
+ "gizlet-device-input",
  "libc",
  "raylib-sys",
  "rayui",
@@ -116,6 +117,16 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi",
+]
+
+[[package]]
+name = "gizlet-device-input"
+version = "1.4.2"
+source = "git+https://github.com/gizlet/device-input?tag=v1.4.2#e02811147e741d05b693f9f9082a602999cc44ac"
+dependencies = [
+ "libc",
+ "raylib-sys",
+ "serde_json",
 ]
 
 [[package]]
@@ -240,9 +251,10 @@ dependencies = [
 
 [[package]]
 name = "rayui"
-version = "0.1.1"
-source = "git+https://github.com/gizlet/rayui?tag=v0.1.1#89ac50b742cf081a16bf5d1040c0ad1f6d15097c"
+version = "0.4.1"
+source = "git+https://github.com/gizlet/rayui?tag=v0.4.1#a2e2a924963e0e9280d523cbea361307732d744d"
 dependencies = [
+ "gizlet-device-input",
  "libc",
  "raylib-sys",
  "ttf-parser",

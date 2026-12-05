@@ -28,17 +28,17 @@ Select **Use Magpie on this Mac** on the pairing page and run its setup command 
 
 ## Controls
 
-| Button | Action |
-| --- | --- |
-| D-pad | Choose a desk |
-| A | The agent's task, latest action and reply |
-| X | Everything that needs you |
-| Y | Next room: office, rainy café, space station |
-| L / R | Previous / next music |
-| Start | Settings, Connect computers, About |
-| B | Back |
+| Button | Default keys | Action |
+| --- | --- | --- |
+| D-pad / Left stick | Arrows, W A S D | Choose a desk |
+| A | Space, Enter, K | The agent's task, latest action and reply |
+| X | I | Everything that needs you |
+| Y | U | Next room: office, rainy café, space station |
+| L1 / R1 | Q / E | Previous / next music |
+| Start | P | Settings, Connect computers, About |
+| B | Backspace, J | Back |
 
-The office grows a row of four desks at a time, up to 24, and scrolls to the selected desk; arrows show when someone off screen needs you.
+Controls come from [gizlet-device-input](https://github.com/gizlet/device-input) (`GIZLET_INPUT_CONFIG`, the defaults above, and `GIZLET_SWAP_AB=1`). Escape, Tab and modifier keys stay with the system. The office grows a row of four desks at a time, up to 24, and scrolls to the selected desk; arrows show when someone off screen needs you.
 
 ## Run on a computer
 
