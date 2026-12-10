@@ -18,9 +18,9 @@ path = "src/main.rs"
 gizlet-os = ["rayui/gizlet-os", "gizlet-device-input/evdev"]
 
 [dependencies]
-gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v1.4.2", features = ["raylib"] }
+gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v2.0.0", features = ["raylib"] }
 raylib-sys = "6.0"
-rayui = { git = "https://github.com/gizlet/rayui", tag = "v0.4.1" }
+rayui = { git = "https://github.com/gizlet/rayui", tag = "v0.5.0" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
